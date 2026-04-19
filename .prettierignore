@@ -1,0 +1,3 @@
+# Helm templates use Go template syntax ({{ }}) which Prettier cannot parse.
+# Formatting must be skipped for all files under helm/templates/.
+helm/templates/

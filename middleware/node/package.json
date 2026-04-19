@@ -1,0 +1,52 @@
+{
+  "name": "vantage-node",
+  "version": "0.1.0",
+  "description": "Vantage — Node.js/Express auto-instrumentation middleware (traces, logs, metrics)",
+  "main": "src/index.js",
+  "types": "src/index.d.ts",
+  "scripts": {
+    "test": "jest --coverage",
+    "lint": "eslint src/ --ext .js,.ts",
+    "build": "tsc",
+    "demo": "node src/demo.js"
+  },
+  "keywords": [
+    "observability",
+    "opentelemetry",
+    "prometheus",
+    "tracing",
+    "logging"
+  ],
+  "author": "Abrar Ahmed",
+  "license": "MIT",
+  "dependencies": {
+    "@opentelemetry/api": "^1.8.0",
+    "@opentelemetry/sdk-node": "^0.51.1",
+    "@opentelemetry/sdk-trace-node": "^1.24.1",
+    "@opentelemetry/exporter-trace-otlp-grpc": "^0.51.1",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.51.1",
+    "@opentelemetry/instrumentation-express": "^0.40.1",
+    "@opentelemetry/instrumentation-http": "^0.51.1",
+    "@opentelemetry/instrumentation-pg": "^0.40.0",
+    "@opentelemetry/instrumentation-mongoose": "^0.40.0",
+    "@opentelemetry/resources": "^1.24.1",
+    "@opentelemetry/semantic-conventions": "^1.24.1",
+    "prom-client": "^15.1.2",
+    "winston": "^3.13.0",
+    "winston-transport": "^4.7.0",
+    "fluent-logger": "^3.4.1"
+  },
+  "devDependencies": {
+    "jest": "^29.7.0",
+    "supertest": "^7.0.0",
+    "express": "^4.19.2",
+    "@types/express": "^4.17.21",
+    "@types/node": "^20.12.7"
+  },
+  "jest": {
+    "testEnvironment": "node",
+    "testMatch": [
+      "**/tests/**/*.test.js"
+    ]
+  }
+}
