@@ -51,8 +51,8 @@
 ### 1. Configure
 
 ```bash
-git clone https://github.com/abrar/vantage.git
-cd vantage
+git clone https://github.com/quantsingularity/Vantage.git
+cd Vantage
 cp .env.example .env
 # Edit .env — set SLACK_WEBHOOK_URL and ALERT_EMAIL for alerting
 ```
@@ -320,7 +320,7 @@ helm uninstall vantage --namespace observability
 ## Folder Structure
 
 ```
-vantage/
+Vantage/
 ├── Makefile                    # make up / test / open-grafana / helm-install ...
 ├── docker-compose.yml          # Full 10-service local stack
 ├── .env.example                # All VANTAGE_* config variables
