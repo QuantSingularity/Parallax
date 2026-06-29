@@ -1,7 +1,11 @@
 "use strict";
 
 const { VantageConfig } = require("./config");
-const { _init: _initLogger, getLogger } = require("./logger");
+const {
+  _init: _initLogger,
+  _shutdown: _shutdownLogger,
+  getLogger,
+} = require("./logger");
 const { getMetrics, trackBusinessEvent } = require("./metrics");
 
 /**
@@ -216,9 +220,16 @@ class Vantage {
 
   async shutdown() {
     if (this._sdk) {
-      await this._sdk.shutdown();
+      try {
+        await this._sdk.shutdown();
+      } catch (_) {}
+      this._sdk = null;
     }
     this._logger.info("Vantage shutdown complete");
+    // Close the Fluentd socket / logger transports so the event loop can drain.
+    try {
+      _shutdownLogger();
+    } catch (_) {}
   }
 }
 

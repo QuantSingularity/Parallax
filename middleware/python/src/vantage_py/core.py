@@ -67,6 +67,32 @@ except ImportError:
     _HAS_PROMETHEUS = False
 
 
+def _resolve_route_template(request: Any) -> str:
+    """Return the matched route's path template (e.g. "/items/{item_id}").
+
+    BaseHTTPMiddleware runs in its own task, so the route the inner app matched
+    is not written back to ``request.scope``. We instead re-match the request
+    against the app's routers to recover the template, falling back to the raw
+    path if no route matches (e.g. 404s). Using the template - not the raw path -
+    keeps Prometheus label cardinality bounded.
+    """
+    try:
+        from starlette.routing import Match
+
+        app = request.scope.get("app")
+        routes = getattr(app, "routes", None) or []
+        for route in routes:
+            try:
+                match, _ = route.matches(request.scope)
+            except Exception:
+                continue
+            if match == Match.FULL:
+                return getattr(route, "path", None) or request.url.path
+    except Exception:
+        pass
+    return request.url.path
+
+
 class Vantage:
     """
     Vantage auto-instrumentation for Python services.
@@ -249,7 +275,10 @@ class Vantage:
 
         class VantageMiddleware(BaseHTTPMiddleware):
             async def dispatch(self, request: Request, call_next: Callable) -> Response:
-                route = request.url.path
+                # Use the route TEMPLATE (e.g. "/items/{item_id}") rather than the
+                # raw path (e.g. "/items/abc") as the metric label. Raw paths cause
+                # unbounded label cardinality - one Prometheus time series per URL.
+                route = _resolve_route_template(request)
                 method = request.method
 
                 HTTP_REQUESTS_IN_FLIGHT.labels(service=service).inc()
@@ -316,7 +345,13 @@ class Vantage:
             elapsed = time.perf_counter() - getattr(
                 flask.g, "vantage_start", time.perf_counter()
             )
-            route = flask.request.path
+            # Prefer the route rule template (e.g. "/items/<item_id>") over the
+            # raw path to keep Prometheus label cardinality bounded.
+            route = (
+                flask.request.url_rule.rule
+                if flask.request.url_rule is not None
+                else flask.request.path
+            )
             method = flask.request.method
             status = str(response.status_code)
 

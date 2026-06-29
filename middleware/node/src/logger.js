@@ -70,6 +70,15 @@ class FluentdTransport extends winston.Transport {
     }
     callback();
   }
+
+  close() {
+    if (this._client && typeof this._client.end === "function") {
+      try {
+        this._client.end();
+      } catch (_) {}
+    }
+    this._client = null;
+  }
 }
 
 /**
@@ -78,6 +87,28 @@ class FluentdTransport extends winston.Transport {
  */
 function _init(cfg) {
   _config = cfg;
+}
+
+/**
+ * Close all logger transports (notably the Fluentd TCP socket) and clear the
+ * registry. Without this the Fluentd sender keeps the Node event loop alive,
+ * so a process/test run never exits cleanly.
+ */
+function _shutdown() {
+  for (const name of Object.keys(_loggers)) {
+    const logger = _loggers[name];
+    for (const t of logger.transports || []) {
+      if (typeof t.close === "function") {
+        try {
+          t.close();
+        } catch (_) {}
+      }
+    }
+    try {
+      logger.close();
+    } catch (_) {}
+    delete _loggers[name];
+  }
 }
 
 /**
@@ -126,4 +157,4 @@ function getLogger(name = "vantage") {
   return logger;
 }
 
-module.exports = { getLogger, _init };
+module.exports = { getLogger, _init, _shutdown };
