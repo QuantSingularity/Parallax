@@ -33,7 +33,7 @@ processors:
     send_batch_size: 1024
     send_batch_max_size: 2048
 
-  # Memory limiter — prevent OOM
+  # Memory limiter - prevent OOM
   memory_limiter:
     check_interval: 5s
     limit_mib: 512
@@ -68,7 +68,7 @@ exporters:
     tls:
       insecure: true
 
-  # Debug (stdout) — disable in production
+  # Debug (stdout) - disable in production
   debug:
     verbosity: normal
     sampling_initial: 5

@@ -76,7 +76,7 @@ data:
   api_latency.json: |
     {
       "uid": "vantage-api",
-      "title": "Vantage — API Latency & Error Rates",
+      "title": "Vantage - API Latency & Error Rates",
       "schemaVersion": 38,
       "refresh": "30s",
       "tags": ["vantage","api"],
@@ -117,7 +117,7 @@ data:
   infra_metrics.json: |
     {
       "uid": "vantage-infra",
-      "title": "Vantage — Infrastructure & Business Metrics",
+      "title": "Vantage - Infrastructure & Business Metrics",
       "schemaVersion": 38,
       "refresh": "30s",
       "tags": ["vantage","kafka","db","business"],

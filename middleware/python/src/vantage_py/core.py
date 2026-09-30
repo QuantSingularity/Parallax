@@ -1,5 +1,5 @@
 """
-Vantage core — wires together OTel tracing, structured logging, and Prometheus metrics.
+Vantage core - wires together OTel tracing, structured logging, and Prometheus metrics.
 Single import, three lines of config.
 """
 
@@ -164,7 +164,7 @@ class Vantage:
             self._setup_tracing()
         else:
             self._logger.warning(
-                "opentelemetry packages not installed — tracing disabled. "
+                "opentelemetry packages not installed - tracing disabled. "
                 "Run: pip install vantage-py[tracing]"
             )
 
@@ -202,7 +202,7 @@ class Vantage:
         sampler = ParentBased(TraceIdRatioBased(cfg.sample_rate))
         provider = TracerProvider(resource=resource, sampler=sampler)
 
-        # Exporter — gRPC or HTTP
+        # Exporter - gRPC or HTTP
         endpoint = cfg.otel_endpoint.replace("http://", "").replace("https://", "")
         try:
             if cfg.use_grpc:
@@ -212,7 +212,7 @@ class Vantage:
             provider.add_span_processor(BatchSpanProcessor(exporter))
         except Exception as e:
             self._logger.warning(
-                f"Could not connect to OTel collector: {e} — spans will not be exported"
+                f"Could not connect to OTel collector: {e} - spans will not be exported"
             )
 
         trace.set_tracer_provider(provider)

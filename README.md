@@ -54,7 +54,7 @@
 git clone https://github.com/quantsingularity/Vantage.git
 cd Vantage
 cp .env.example .env
-# Edit .env — set SLACK_WEBHOOK_URL and ALERT_EMAIL for alerting
+# Edit .env - set SLACK_WEBHOOK_URL and ALERT_EMAIL for alerting
 ```
 
 ### 2. Start the full stack
@@ -134,7 +134,7 @@ vantage.instrument(app)
 logger = vantage.get_logger(__name__)
 tracer = vantage.get_tracer()
 
-# Structured logging — trace_id injected automatically
+# Structured logging - trace_id injected automatically
 logger.info("Payment processed", extra={"amount": 250.0, "user_id": "u_123"})
 
 # Manual span
@@ -352,7 +352,7 @@ Vantage/
 │               └── tracing_overview.json  # OTel collector spans, queue, Jaeger link
 │
 ├── middleware/
-│   ├── python/                 # vantage-py — pip-installable
+│   ├── python/                 # vantage-py - pip-installable
 │   │   ├── setup.py
 │   │   ├── pyproject.toml
 │   │   ├── requirements.txt
@@ -363,13 +363,13 @@ Vantage/
 │   │   │   └── test_middleware.py
 │   │   └── src/vantage_py/
 │   │       ├── __init__.py     # Public: Vantage, get_logger, track_business_event, trace_db
-│   │       ├── core.py         # Vantage class — OTel SDK + FastAPI/Flask middleware
+│   │       ├── core.py         # Vantage class - OTel SDK + FastAPI/Flask middleware
 │   │       ├── config.py       # VantageConfig (constructor + from_env())
 │   │       ├── logger.py       # VantageFormatter, Fluentd handler, trace ID injection
 │   │       ├── metrics.py      # Prometheus counters/histograms + track_business_event()
 │   │       └── db_tracer.py    # trace_db(), atrace_db(), @trace_query decorator
 │   │
-│   └── node/                   # vantage-node — npm package
+│   └── node/                   # vantage-node - npm package
 │       ├── package.json
 │       ├── README.md
 │       ├── Dockerfile.demo
@@ -381,7 +381,7 @@ Vantage/
 │           ├── config.js       # VantageConfig (constructor + fromEnv())
 │           ├── logger.js       # Winston + FluentdTransport + trace injection
 │           ├── metrics.js      # prom-client counters/histograms + trackBusinessEvent()
-│           ├── vantage.js      # Vantage class — Express middleware + OTel SDK
+│           ├── vantage.js      # Vantage class - Express middleware + OTel SDK
 │           ├── db_tracer.js    # traceDb() + traceDbFn() helpers
 │           └── demo.js         # Express demo (3-line integration)
 │

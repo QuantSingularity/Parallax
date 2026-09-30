@@ -1,4 +1,4 @@
-# ─── Vantage Observability Stack — Makefile ────────────────────────────────────
+# ─── Vantage Observability Stack - Makefile ────────────────────────────────────
 .PHONY: help up down logs ps bootstrap test-python test-node test \
         helm-deps helm-install helm-upgrade helm-uninstall \
         open-grafana open-kibana open-jaeger open-prometheus
@@ -6,7 +6,7 @@
 # Default target
 help:
 	@echo ""
-	@echo "  Vantage — Observability Stack"
+	@echo "  Vantage - Observability Stack"
 	@echo "  ─────────────────────────────────────────────────────────"
 	@echo "  Stack:"
 	@echo "    make up           Start the full observability stack"
@@ -55,7 +55,7 @@ down:
 
 down-v:
 	docker compose down -v
-	@echo "✓ All volumes removed — fresh start next time."
+	@echo "✓ All volumes removed - fresh start next time."
 
 logs:
 	docker compose logs -f

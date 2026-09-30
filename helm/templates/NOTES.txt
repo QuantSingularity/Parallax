@@ -58,11 +58,11 @@ Node.js (Express):
   vantage.instrument(app);
 
 ─── Pre-built Alerts ──────────────────────────────────────────────
-  • ServiceDown          — service unreachable > 1 min     → critical
-  • HighP99Latency       — p99 > 500ms for 5 min           → warning
-  • HighErrorRate        — 5xx rate > 1% for 5 min         → warning
-  • DiskUsageHigh        — disk > 80% for 10 min           → warning
-  • KafkaConsumerLagHigh — consumer lag > 10k for 10 min   → warning
+  • ServiceDown          - service unreachable > 1 min     → critical
+  • HighP99Latency       - p99 > 500ms for 5 min           → warning
+  • HighErrorRate        - 5xx rate > 1% for 5 min         → warning
+  • DiskUsageHigh        - disk > 80% for 10 min           → warning
+  • KafkaConsumerLagHigh - consumer lag > 10k for 10 min   → warning
 
 ─── Docs ──────────────────────────────────────────────────────────
   Full README: https://github.com/abrar/vantage

@@ -217,7 +217,7 @@ services:
       - vantage-net
     restart: "no"
 
-  # ── Python Demo (FastAPI — shows vantage-py 3-line integration) ───────────────
+  # ── Python Demo (FastAPI - shows vantage-py 3-line integration) ───────────────
   demo-python:
     build:
       context: ./middleware/python
@@ -238,7 +238,7 @@ services:
       - vantage-net
     restart: unless-stopped
 
-  # ── Node.js Demo (Express — shows vantage-node 3-line integration) ────────────
+  # ── Node.js Demo (Express - shows vantage-node 3-line integration) ────────────
   demo-node:
     build:
       context: ./middleware/node

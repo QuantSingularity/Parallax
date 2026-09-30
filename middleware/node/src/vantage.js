@@ -9,7 +9,7 @@ const {
 const { getMetrics, trackBusinessEvent } = require("./metrics");
 
 /**
- * Vantage — Node.js auto-instrumentation.
+ * Vantage - Node.js auto-instrumentation.
  *
  * Three-line integration:
  *   const { Vantage } = require('vantage-node');
@@ -28,11 +28,11 @@ class Vantage {
   }
 
   _setup() {
-    // 1 — Init structured logger
+    // 1 - Init structured logger
     _initLogger(this.config);
     this._logger = getLogger("vantage");
 
-    // 2 — Init OTel SDK
+    // 2 - Init OTel SDK
     this._setupTracing();
 
     this._logger.info("Vantage initialised", {
@@ -76,7 +76,7 @@ class Vantage {
         }
       } catch (e) {
         this._logger.warn(
-          "Could not init OTel exporter — traces will not be exported",
+          "Could not init OTel exporter - traces will not be exported",
           { error: e.message },
         );
         return;
@@ -105,7 +105,7 @@ class Vantage {
         endpoint: this.config.otelEndpoint,
       });
     } catch (e) {
-      this._logger.warn("OTel setup skipped — packages not installed", {
+      this._logger.warn("OTel setup skipped - packages not installed", {
         error: e.message,
       });
     }

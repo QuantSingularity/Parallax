@@ -26,7 +26,7 @@ groups:
           summary: "Service {{ $labels.job }} is flapping"
           description: >
             {{ $labels.job }} has changed up/down state more than 4 times
-            in the last 10 minutes — possible crash-loop.
+            in the last 10 minutes - possible crash-loop.
 
   # ── Latency ─────────────────────────────────────────────────────────────────
   - name: vantage.latency
@@ -46,7 +46,7 @@ groups:
           summary: "High p99 latency on {{ $labels.job }}"
           description: >
             p99 latency for {{ $labels.job }} route {{ $labels.route }} is
-            {{ $value | humanizeDuration }} — threshold is 500ms.
+            {{ $value | humanizeDuration }} - threshold is 500ms.
 
       - alert: CriticalP99Latency
         expr: |
@@ -83,7 +83,7 @@ groups:
           summary: "Error rate > 1% on {{ $labels.job }}"
           description: >
             {{ $labels.job }} route {{ $labels.route }} has a 5xx error rate of
-            {{ $value | humanizePercentage }} — threshold is 1%.
+            {{ $value | humanizePercentage }} - threshold is 1%.
 
       - alert: CriticalErrorRate
         expr: |
@@ -100,7 +100,7 @@ groups:
           summary: "Critical error rate on {{ $labels.job }}"
           description: >
             {{ $labels.job }} has a 5xx error rate of
-            {{ $value | humanizePercentage }} — exceeds 5% critical threshold.
+            {{ $value | humanizePercentage }} - exceeds 5% critical threshold.
 
   # ── Disk Usage ───────────────────────────────────────────────────────────────
   - name: vantage.disk
@@ -140,7 +140,7 @@ groups:
           summary: "Disk critically full on {{ $labels.instance }}"
           description: >
             Disk {{ $labels.mountpoint }} on {{ $labels.instance }} is
-            {{ $value | humanizePercentage }} full — immediate action required.
+            {{ $value | humanizePercentage }} full - immediate action required.
 
   # ── Kafka Consumer Lag ───────────────────────────────────────────────────────
   - name: vantage.kafka

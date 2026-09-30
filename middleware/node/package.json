@@ -1,7 +1,7 @@
 {
   "name": "vantage-node",
   "version": "0.1.0",
-  "description": "Vantage — Node.js/Express auto-instrumentation middleware (traces, logs, metrics)",
+  "description": "Vantage - Node.js/Express auto-instrumentation middleware (traces, logs, metrics)",
   "main": "src/index.js",
   "types": "src/index.d.ts",
   "scripts": {

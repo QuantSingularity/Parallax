@@ -58,7 +58,7 @@ class FluentdTransport extends winston.Transport {
         reconnectInterval: 600000,
       });
     } catch (_) {
-      // fluent-logger not available — silently skip
+      // fluent-logger not available - silently skip
     }
   }
 

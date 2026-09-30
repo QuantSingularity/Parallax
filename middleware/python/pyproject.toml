@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "vantage-py"
 version = "0.1.0"
-description = "Vantage — Python auto-instrumentation middleware"
+description = "Vantage - Python auto-instrumentation middleware"
 readme = "README.md"
 requires-python = ">=3.9"
 dependencies = ["prometheus-client>=0.20.0"]

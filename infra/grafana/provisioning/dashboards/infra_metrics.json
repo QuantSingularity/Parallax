@@ -1,6 +1,6 @@
 {
   "uid": "vantage-infra",
-  "title": "Vantage — Infrastructure & Business Metrics",
+  "title": "Vantage - Infrastructure & Business Metrics",
   "schemaVersion": 38,
   "version": 1,
   "refresh": "30s",

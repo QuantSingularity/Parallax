@@ -72,7 +72,7 @@ async def process_payment(amount: float = 100.0):
 
 @app.get("/slow")
 async def slow_endpoint():
-    """Endpoint that occasionally breaches p99 latency threshold — triggers alerts."""
+    """Endpoint that occasionally breaches p99 latency threshold - triggers alerts."""
     delay = random.uniform(0.1, 1.2)
     await asyncio.sleep(delay)
     return {"delay_ms": round(delay * 1000)}
@@ -80,5 +80,5 @@ async def slow_endpoint():
 
 @app.get("/error")
 async def error_endpoint():
-    """Deliberately returns 500 — raises error rate above threshold."""
+    """Deliberately returns 500 - raises error rate above threshold."""
     raise HTTPException(status_code=500, detail="Deliberate error for alert testing")

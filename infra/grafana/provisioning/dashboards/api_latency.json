@@ -1,6 +1,6 @@
 {
   "uid": "vantage-api",
-  "title": "Vantage — API Latency & Error Rates",
+  "title": "Vantage - API Latency & Error Rates",
   "schemaVersion": 38,
   "version": 1,
   "refresh": "30s",

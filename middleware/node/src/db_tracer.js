@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * Vantage DB Tracer — Node.js
+ * Vantage DB Tracer - Node.js
  * ============================
  * Utility for manually tracing DB operations with OTel + Prometheus metrics.
  * Use when the auto-instrumentation doesn't cover your driver

@@ -14,7 +14,7 @@ curl -s -X POST "$KIBANA_URL/api/saved_objects/search/vantage-errors" \
   -H 'Content-Type: application/json' \
   -d '{
     "attributes": {
-      "title": "Vantage — Errors",
+      "title": "Vantage - Errors",
       "description": "All ERROR level logs across Vantage services",
       "hits": 0,
       "columns": ["service", "level", "message", "trace_id", "http.route"],
@@ -33,7 +33,7 @@ curl -s -X POST "$KIBANA_URL/api/saved_objects/search/vantage-slow-requests" \
   -H 'Content-Type: application/json' \
   -d '{
     "attributes": {
-      "title": "Vantage — Slow Requests (>500ms)",
+      "title": "Vantage - Slow Requests (>500ms)",
       "description": "HTTP requests taking longer than 500ms",
       "hits": 0,
       "columns": ["service", "http.method", "http.route", "http.status_code", "http.duration_ms", "trace_id"],
@@ -52,7 +52,7 @@ curl -s -X POST "$KIBANA_URL/api/saved_objects/search/vantage-by-trace" \
   -H 'Content-Type: application/json' \
   -d '{
     "attributes": {
-      "title": "Vantage — By Trace ID",
+      "title": "Vantage - By Trace ID",
       "description": "Filter logs by trace_id for end-to-end request correlation",
       "hits": 0,
       "columns": ["service", "level", "message", "span_id", "http.route", "http.duration_ms"],

@@ -1,7 +1,7 @@
 apiVersion: v2
 name: vantage
 description: >
-  Vantage Observability Stack — unified logging, tracing, metrics, and alerting.
+  Vantage Observability Stack - unified logging, tracing, metrics, and alerting.
   Includes Fluentd, Elasticsearch, Kibana, OpenTelemetry Collector, Jaeger,
   Prometheus, Grafana, and Alertmanager.
 type: application

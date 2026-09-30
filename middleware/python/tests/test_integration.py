@@ -1,7 +1,7 @@
 """
 Integration tests for vantage-py middleware.
 Spins up a real FastAPI app instrumented with Vantage and fires HTTP requests.
-No external services required — OTel/Fluentd failures are handled gracefully.
+No external services required - OTel/Fluentd failures are handled gracefully.
 """
 
 import time
@@ -19,7 +19,7 @@ def make_instrumented_app(service_name: str = "test-svc") -> FastAPI:
     vantage = Vantage(
         service_name=service_name,
         environment="test",
-        otel_endpoint="http://localhost:19999",  # unreachable — should not crash
+        otel_endpoint="http://localhost:19999",  # unreachable - should not crash
         log_format="text",
     )
     vantage.instrument(app)

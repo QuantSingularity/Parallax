@@ -3,7 +3,7 @@ from setuptools import find_packages, setup
 setup(
     name="vantage-py",
     version="0.1.0",
-    description="Vantage — Python auto-instrumentation middleware (traces, logs, metrics)",
+    description="Vantage - Python auto-instrumentation middleware (traces, logs, metrics)",
     author="Abrar Ahmed",
     packages=find_packages(where="src"),
     package_dir={"": "src"},

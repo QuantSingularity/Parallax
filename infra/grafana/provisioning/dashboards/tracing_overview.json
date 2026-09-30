@@ -1,6 +1,6 @@
 {
   "uid": "vantage-tracing",
-  "title": "Vantage — Distributed Tracing Overview",
+  "title": "Vantage - Distributed Tracing Overview",
   "schemaVersion": 38,
   "version": 1,
   "refresh": "30s",
@@ -30,11 +30,11 @@
       "targets": [
         {
           "expr": "rate(otelcol_exporter_sent_spans_total[1m])",
-          "legendFormat": "exported spans/s — {{exporter}}"
+          "legendFormat": "exported spans/s - {{exporter}}"
         },
         {
           "expr": "rate(otelcol_exporter_send_failed_spans_total[1m])",
-          "legendFormat": "failed spans/s — {{exporter}}"
+          "legendFormat": "failed spans/s - {{exporter}}"
         }
       ]
     },
@@ -46,7 +46,7 @@
       "targets": [
         {
           "expr": "otelcol_exporter_queue_size",
-          "legendFormat": "queue size — {{exporter}}"
+          "legendFormat": "queue size - {{exporter}}"
         }
       ],
       "fieldConfig": {

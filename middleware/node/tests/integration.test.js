@@ -12,7 +12,7 @@ function makeApp(serviceName = "test-svc") {
   const vantage = new Vantage({
     serviceName,
     environment: "test",
-    otelEndpoint: "http://localhost:19999", // unreachable — must not crash
+    otelEndpoint: "http://localhost:19999", // unreachable - must not crash
     logFormat: "text",
   });
 

@@ -110,7 +110,7 @@ def _build_logger(
     formatter = VantageFormatter(service_name, environment, version)
 
     if log_format == "json":
-        # Stdout handler — JSON structured logs
+        # Stdout handler - JSON structured logs
         stdout_handler = logging.StreamHandler(sys.stdout)
         stdout_handler.setFormatter(formatter)
         logger.addHandler(stdout_handler)
@@ -118,11 +118,11 @@ def _build_logger(
         # Plain text for local dev
         plain = logging.StreamHandler(sys.stdout)
         plain.setFormatter(
-            logging.Formatter("[%(asctime)s] %(levelname)s %(name)s — %(message)s")
+            logging.Formatter("[%(asctime)s] %(levelname)s %(name)s - %(message)s")
         )
         logger.addHandler(plain)
 
-    # Fluentd handler — forwards to Fluentd TCP input
+    # Fluentd handler - forwards to Fluentd TCP input
     if fluentd_host and _HAS_FLUENT:
         try:
             tag = f"vantage.{service_name}"
@@ -145,7 +145,7 @@ def _build_logger(
             )
             logger.addHandler(fluent_handler)
         except Exception:
-            pass  # Fluentd not available — stdout only
+            pass  # Fluentd not available - stdout only
 
     return logger
 

@@ -1,7 +1,7 @@
 "use strict";
 
 /**
- * VantageConfig — reads from constructor options or VANTAGE_* env vars.
+ * VantageConfig - reads from constructor options or VANTAGE_* env vars.
  */
 class VantageConfig {
   constructor(opts = {}) {
