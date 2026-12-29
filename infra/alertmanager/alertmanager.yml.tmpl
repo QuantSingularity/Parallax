@@ -60,10 +60,8 @@ inhibit_rules:
   - source_matchers: ['alertname="CriticalP99Latency"']
     target_matchers: ['alertname="HighP99Latency"']
     equal: ["job", "route"]
-  # CriticalErrorRate is measured per job, so it covers every route of that job.
-  - source_matchers: ['alertname="CriticalErrorRate"']
-    target_matchers: ['alertname="HighErrorRate"']
-    equal: ["job"]
+  # CriticalErrorRate has no rule here on purpose. It is measured per job, so it
+  # would also hide the HighErrorRate warnings that say which routes are failing.
   - source_matchers: ['alertname="DiskUsageCritical"']
     target_matchers: ['alertname="DiskUsageHigh"']
     equal: ["instance", "mountpoint"]

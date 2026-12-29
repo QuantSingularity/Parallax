@@ -156,6 +156,9 @@ def inhibition() -> bool:
             alert("CriticalP99Latency", "critical", "/a"),
             alert("HighP99Latency", "warning", "/a"),
             alert("HighP99Latency", "warning", "/b"),
+            # A job-wide critical alert must not hide which route is failing.
+            alert("CriticalErrorRate", "critical", "-"),
+            alert("HighErrorRate", "warning", "/a"),
         ],
     )
     silenced = {

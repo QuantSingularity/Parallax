@@ -160,9 +160,9 @@ app = FastAPI()
 Vantage(service_name="payments", fluentd_host="localhost").instrument(app)
 ```
 
-The Python constructor uses only the arguments you pass. To configure the
-library from `VANTAGE_*` variables, use `Vantage.from_env().instrument(app)`,
-which requires `VANTAGE_SERVICE_NAME`.
+Arguments you leave out are read from `VANTAGE_*` variables, and arguments you
+pass win over them. `Vantage().instrument(app)` is enough when
+`VANTAGE_SERVICE_NAME` is set.
 
 Node.js (22.15 or newer). Create `Vantage` before requiring `express`, otherwise
 Express spans are not recorded:
@@ -213,8 +213,7 @@ See the [Python](middleware/python/README.md) and
 
 ### Library Settings
 
-Node.js reads these whenever the matching constructor option is omitted. Python
-reads them through `Vantage.from_env()`.
+Both libraries read these whenever the matching constructor option is omitted.
 
 | Variable                     | Default                 | Purpose                           |
 | ---------------------------- | ----------------------- | --------------------------------- |
@@ -303,8 +302,8 @@ export OTEL_EXPORTER_OTLP_CERTIFICATE=$PWD/root.crt
 export OTEL_EXPORTER_OTLP_HEADERS="authorization=Basic%20$(printf 'vantage:PASSWORD' | base64)"
 ```
 
-Python services must use `Vantage.from_env()` for the `VANTAGE_*` lines to take
-effect. `REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE` override the certificate
+An argument passed to the constructor wins over its `VANTAGE_*` variable.
+`REQUESTS_CA_BUNDLE` and `CURL_CA_BUNDLE` override the certificate
 variable in Python. If either is set, point it at a bundle that includes
 `root.crt`.
 
@@ -387,8 +386,8 @@ Rules live in [alerts.yml](infra/prometheus/rules/alerts.yml).
 
 `ServiceDown` suppresses `HighP99Latency` and `HighErrorRate` for the same job.
 A critical latency, disk or Kafka alert suppresses its warning for the same
-route, mount point or consumer group. `CriticalErrorRate` suppresses
-`HighErrorRate` on every route of the job.
+route, mount point or consumer group. `CriticalErrorRate` suppresses nothing, so
+the `HighErrorRate` warnings still say which routes are failing.
 
 The stack does not run Kafka, PostgreSQL or Redis. Set `KAFKA_BROKER`,
 `POSTGRES_DSN` or `REDIS_ADDR` to servers reachable from the Compose network,

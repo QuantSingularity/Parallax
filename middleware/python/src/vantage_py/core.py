@@ -1,7 +1,6 @@
 """Wires tracing, structured logging and Prometheus metrics into one object."""
 
 from contextlib import contextmanager
-from dataclasses import asdict
 from importlib.util import find_spec
 from typing import Any, Optional
 
@@ -51,39 +50,40 @@ class Vantage:
 
     def __init__(
         self,
-        service_name: str,
-        environment: str = "development",
-        otel_endpoint: str = "http://localhost:4317",
-        version: str = "0.1.0",
-        sample_rate: float = 1.0,
+        service_name: Optional[str] = None,
+        environment: Optional[str] = None,
+        otel_endpoint: Optional[str] = None,
+        version: Optional[str] = None,
+        sample_rate: Optional[float] = None,
         fluentd_host: Optional[str] = None,
-        fluentd_port: int = 24224,
-        log_level: str = "INFO",
-        log_format: str = "json",
+        fluentd_port: Optional[int] = None,
+        log_level: Optional[str] = None,
+        log_format: Optional[str] = None,
         metrics_port: Optional[int] = None,
-        otel_http: str = "http://localhost:4318",
-        use_grpc: bool = True,
+        otel_http: Optional[str] = None,
+        use_grpc: Optional[bool] = None,
     ):
-        self.config = VantageConfig(
+        """Any argument left out is read from its ``VANTAGE_*`` variable."""
+        self.config = VantageConfig.from_env(
             service_name=service_name,
             environment=environment,
             version=version,
             otel_endpoint=otel_endpoint,
             otel_http=otel_http,
             use_grpc=use_grpc,
-            fluentd_host=fluentd_host or "",
+            fluentd_host=fluentd_host,
             fluentd_port=fluentd_port,
             sample_rate=sample_rate,
             log_level=log_level,
             log_format=log_format,
-            metrics_port=metrics_port or 0,
+            metrics_port=metrics_port,
         )
         self._tracer_provider: Optional[Any] = None
         self._setup()
 
     @classmethod
     def from_env(cls) -> "Vantage":
-        return cls(**asdict(VantageConfig.from_env()))
+        return cls()
 
     def _setup(self) -> None:
         cfg = self.config

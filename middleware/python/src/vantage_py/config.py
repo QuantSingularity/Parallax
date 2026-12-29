@@ -1,12 +1,26 @@
 import os
 from dataclasses import dataclass
+from typing import Any
 
 
-def _env_bool(name: str, default: bool) -> bool:
-    value = os.getenv(name)
-    if value is None:
-        return default
+def _parse_bool(value: str) -> bool:
     return value.strip().lower() in ("1", "true", "yes", "on")
+
+
+_ENVIRONMENT = {
+    "service_name": ("VANTAGE_SERVICE_NAME", str),
+    "environment": ("VANTAGE_ENVIRONMENT", str),
+    "version": ("VANTAGE_VERSION", str),
+    "otel_endpoint": ("VANTAGE_OTEL_ENDPOINT", str),
+    "otel_http": ("VANTAGE_OTEL_HTTP_ENDPOINT", str),
+    "use_grpc": ("VANTAGE_USE_GRPC", _parse_bool),
+    "fluentd_host": ("VANTAGE_FLUENTD_HOST", str),
+    "fluentd_port": ("VANTAGE_FLUENTD_PORT", int),
+    "sample_rate": ("VANTAGE_TRACE_SAMPLE_RATE", float),
+    "metrics_port": ("VANTAGE_METRICS_PORT", int),
+    "log_level": ("VANTAGE_LOG_LEVEL", str),
+    "log_format": ("VANTAGE_LOG_FORMAT", str),
+}
 
 
 @dataclass
@@ -37,21 +51,15 @@ class VantageConfig:
             raise ValueError("sample_rate must be between 0.0 and 1.0")
 
     @classmethod
-    def from_env(cls) -> "VantageConfig":
-        service = os.getenv("VANTAGE_SERVICE_NAME")
-        if not service:
-            raise ValueError("VANTAGE_SERVICE_NAME environment variable is required")
-        return cls(
-            service_name=service,
-            environment=os.getenv("VANTAGE_ENVIRONMENT", "development"),
-            version=os.getenv("VANTAGE_VERSION", "0.1.0"),
-            otel_endpoint=os.getenv("VANTAGE_OTEL_ENDPOINT", "http://localhost:4317"),
-            otel_http=os.getenv("VANTAGE_OTEL_HTTP_ENDPOINT", "http://localhost:4318"),
-            use_grpc=_env_bool("VANTAGE_USE_GRPC", True),
-            fluentd_host=os.getenv("VANTAGE_FLUENTD_HOST", ""),
-            fluentd_port=int(os.getenv("VANTAGE_FLUENTD_PORT", "24224")),
-            sample_rate=float(os.getenv("VANTAGE_TRACE_SAMPLE_RATE", "1.0")),
-            metrics_port=int(os.getenv("VANTAGE_METRICS_PORT", "0")),
-            log_level=os.getenv("VANTAGE_LOG_LEVEL", "INFO"),
-            log_format=os.getenv("VANTAGE_LOG_FORMAT", "json"),
-        )
+    def from_env(cls, **overrides: Any) -> "VantageConfig":
+        """Reads ``VANTAGE_*``. An override that is not None wins over its variable."""
+        values = {name: value for name, value in overrides.items() if value is not None}
+        for name, (variable, parse) in _ENVIRONMENT.items():
+            raw = os.getenv(variable)
+            if name not in values and raw:
+                values[name] = parse(raw)
+        if not values.get("service_name"):
+            raise ValueError(
+                "Pass service_name or set the VANTAGE_SERVICE_NAME environment variable"
+            )
+        return cls(**values)
