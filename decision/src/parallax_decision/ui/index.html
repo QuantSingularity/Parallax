@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Parallax investigator</title>
+    <link rel="stylesheet" href="/ui/app.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Parallax</h1>
+      <form id="login">
+        <input
+          id="key"
+          type="password"
+          placeholder="Admin key"
+          aria-label="Admin key"
+          autocomplete="off"
+          required
+        />
+        <button>Open</button>
+      </form>
+    </header>
+    <p id="message" role="status"></p>
+
+    <main id="app" hidden>
+      <section class="bar">
+        <span>Model <strong id="mode" class="tag"></strong></span>
+        <button type="button" id="resume" hidden>Give the model its say</button>
+        <button type="button" id="replay">Replay all</button>
+        <span id="replayed"></span>
+      </section>
+
+      <div class="columns">
+        <section>
+          <h2>Decisions</h2>
+          <form id="filter" class="bar">
+            <select id="outcome" aria-label="Outcome">
+              <option value="">Any outcome</option>
+              <option>review</option>
+              <option>block</option>
+              <option>approve</option>
+            </select>
+            <input id="customer" placeholder="Customer id" />
+            <button>Show</button>
+          </form>
+          <div class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Transaction</th>
+                  <th>Outcome</th>
+                </tr>
+              </thead>
+              <tbody id="rows"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section>
+          <h2>Timeline</h2>
+          <p id="hint">Choose a decision.</p>
+          <ol id="timeline"></ol>
+          <button type="button" id="receipt" hidden>
+            Download signed receipt
+          </button>
+        </section>
+      </div>
+
+      <section>
+        <h2>What if</h2>
+        <form id="whatif">
+          <textarea id="changes" rows="5" aria-label="Changes as JSON">
+{ "rules": { "*": { "aml_rules": { "ctr_threshold": 5000 } } } }</textarea>
+          <button>Show what would change</button>
+        </form>
+        <p id="summary"></p>
+        <div class="scroll">
+          <table>
+            <tbody id="changed"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+    <script src="/ui/app.js"></script>
+  </body>
+</html>

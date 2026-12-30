@@ -2,6 +2,7 @@
 parallax keys                 print new secrets
 parallax replay               recompute stored decisions and compare
 parallax whatif CHANGES.json  show what would change
+parallax verify RECEIPT.json  check a signed receipt, offline
 """
 
 import argparse
@@ -13,6 +14,8 @@ import sys
 
 import httpx
 from cryptography.fernet import Fernet
+
+from .receipts import check
 
 
 def new_keys() -> str:
@@ -73,10 +76,34 @@ LEFT_OUT = (
 )
 
 
+def verify_receipt(path: str, public_key: str) -> None:
+    if not public_key:
+        sys.exit(
+            "Give the issuer's key with --public-key or PARALLAX_PUBLIC_KEY. "
+            "The key written inside a receipt proves nothing."
+        )
+    try:
+        with open(path) as source:
+            document = json.load(source)
+    except (OSError, ValueError) as error:
+        sys.exit(f"Cannot read {path}: {error}")
+    problems = check(document, public_key)
+    if problems:
+        sys.exit("NOT VERIFIED: " + "; ".join(problems))
+    receipt = document["receipt"]
+    print(
+        f"VERIFIED: {receipt['transaction_id']} was decided "
+        f"{receipt['outcome']} at {receipt['created_at']}"
+    )
+
+
 def main(argv=None) -> None:
     parser = argparse.ArgumentParser(prog="parallax")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("keys", help="print new secrets")
+    verifier = commands.add_parser("verify", help="check a signed receipt")
+    verifier.add_argument("receipt")
+    verifier.add_argument("--public-key", default=os.getenv("PARALLAX_PUBLIC_KEY", ""))
     for name in ("replay", "whatif"):
         sub = commands.add_parser(name)
         sub.add_argument("--since", help="ISO 8601 time with an offset")
@@ -88,6 +115,9 @@ def main(argv=None) -> None:
 
     if args.command == "keys":
         print(new_keys())
+        return
+    if args.command == "verify":
+        verify_receipt(args.receipt, args.public_key)
         return
     body = {k: v for k, v in (("since", args.since), ("until", args.until)) if v}
     if args.command == "whatif":

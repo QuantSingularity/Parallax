@@ -8,6 +8,7 @@ import { appsRouter } from "./apps";
 import { balancesRouter } from "./balances";
 import { institutionsRouter } from "./institutions";
 import { linkRouter } from "./link";
+import { sandboxRouter } from "./sandbox";
 import { transactionsRouter } from "./transactions";
 import { webhooksRouter } from "./webhooks";
 
@@ -23,6 +24,7 @@ export const mounts: [string, RequestHandler[], Router][] = [
   ["/transactions", client, transactionsRouter],
   ["/balances", client, balancesRouter],
   ["/webhooks", client, webhooksRouter],
+  ["/sandbox", client, sandboxRouter],
   ["/apps", client, appsRouter],
 ];
 

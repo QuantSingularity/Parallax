@@ -53,7 +53,11 @@ if (config.trueLayer) {
 
 const timers = [
   schedule("Webhook delivery", 5_000, deliverPendingWebhooks),
-  schedule("Data sync", 30_000, syncLinkedInstitutions),
+  schedule(
+    "Data sync",
+    Math.min(30_000, config.sync.intervalMs),
+    syncLinkedInstitutions,
+  ),
   // Refresh first, so only tokens that could not be renewed are expired.
   schedule("Token maintenance", 60_000, async () => {
     await refreshExpiringTokens();

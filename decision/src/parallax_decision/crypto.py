@@ -44,6 +44,12 @@ class Keys:
             self._reference_key.digest(), value.encode(), hashlib.sha256
         ).hexdigest()
 
+    def seal_secret(self, secret: str) -> str:
+        return self._master.encrypt(secret.encode()).decode()
+
+    def open_secret(self, token: str) -> str:
+        return self._master.decrypt(token.encode()).decode()
+
     def new_customer_key(self) -> str:
         return self._master.encrypt(Fernet.generate_key()).decode()
 

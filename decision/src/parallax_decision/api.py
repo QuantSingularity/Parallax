@@ -1,13 +1,16 @@
 """HTTP API of the decision service."""
 
+import asyncio
+import json
 import logging
 import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime
+from pathlib import Path
 from typing import Annotated, Literal, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import (
     AwareDatetime,
     BaseModel,
@@ -18,9 +21,21 @@ from pydantic import (
 )
 from sqlalchemy import text
 
-from .clients import Clarium, Cortex, DataSync, UpstreamError
+from .bank import PREFIX, BadSignature, NotConnected, connect, intake, verify_signature
+from .clients import (
+    BridgeX,
+    Clarium,
+    Cortex,
+    DataSync,
+    Drift,
+    UpstreamError,
+    WrongVersion,
+)
 from .config import Settings, load_settings
 from .database import create_tables, open_database
+from .drift import NotReady, check, current_mode, resume, set_baseline
+from .outcome import LIVE
+from .receipts import issue
 from .replay import replay
 from .service import Conflict, Damaged, Erased, Parallax
 from .telemetry import instrument
@@ -32,6 +47,16 @@ Identifier = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.:@-]{1,128}
 Country = Annotated[str, StringConstraints(pattern=r"^[A-Z]{2}$")]
 Name = Annotated[str, StringConstraints(max_length=512, pattern=r"^[^\x00]*$")]
 MAX_SELECTED = 5000
+MAX_WEBHOOK_BYTES = 64 * 1024
+UI = Path(__file__).parent / "ui"
+UI_FILES = {"": "index.html", "app.js": "app.js", "app.css": "app.css"}
+UI_HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; "
+    "style-src 'self'; connect-src 'self'; base-uri 'none'; "
+    "form-action 'none'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
 
 
 class _Strict(BaseModel):
@@ -49,6 +74,13 @@ class Payment(_Strict):
     counterparty_name: Optional[Name] = None
     occurred_at: Optional[AwareDatetime] = None
 
+    @field_validator("transaction_id", "customer_id")
+    @classmethod
+    def _not_reserved(cls, value: str) -> str:
+        if value.startswith(PREFIX):
+            raise ValueError(f"'{PREFIX}' is reserved for the bank feed")
+        return value
+
     @field_validator("currency")
     @classmethod
     def _upper(cls, value: str) -> str:
@@ -63,6 +95,22 @@ class Selection(_Strict):
 
 class WhatIf(Selection):
     changes: Changes
+
+
+class Connect(_Strict):
+    institution_id: Identifier = "chase"
+
+
+async def watch(service: Parallax, drift: Drift) -> None:
+    """Check for drift on a timer. A failed check is logged and tried again."""
+    while True:
+        await asyncio.sleep(service.settings.drift_check_seconds)
+        try:
+            await check(service, drift)
+        except NotReady as waiting:
+            logger.debug("%s", waiting)
+        except Exception:
+            logger.exception("Drift check failed")
 
 
 def build(settings: Settings, **transports) -> FastAPI:
@@ -91,7 +139,32 @@ def build(settings: Settings, **transports) -> FastAPI:
                 transports.get("datasync"),
             ),
         )
+        app.state.bridgex = (
+            BridgeX(
+                settings.bridgex_url,
+                settings.bridgex_client_id,
+                settings.bridgex_client_secret,
+                transports.get("bridgex"),
+            )
+            if settings.bridgex_url
+            else None
+        )
+        app.state.drift = (
+            Drift(settings.drift_url, settings.drift_api_key, transports.get("drift"))
+            if settings.drift_url
+            else None
+        )
+        watcher = (
+            asyncio.create_task(watch(app.state.parallax, app.state.drift))
+            if app.state.drift and settings.drift_check_seconds > 0
+            else None
+        )
         yield
+        if watcher:
+            watcher.cancel()
+        for client in (app.state.bridgex, app.state.drift):
+            if client:
+                await client.close()
         await app.state.parallax.close()
         await engine.dispose()
 
@@ -114,6 +187,27 @@ def build(settings: Settings, **transports) -> FastAPI:
 
         return check
 
+    def bridgex(request: Request) -> BridgeX:
+        if request.app.state.bridgex is None:
+            raise HTTPException(404, "The bank feed is not configured")
+        return request.app.state.bridgex
+
+    def drift(request: Request) -> Drift:
+        if request.app.state.drift is None:
+            raise HTTPException(404, "The drift guard is not configured")
+        return request.app.state.drift
+
+    async def record_of(service: Parallax, decision_id: str):
+        row = await service.find(decision_id=decision_id)
+        if not row:
+            raise HTTPException(404, "No such decision")
+        try:
+            return row, await service.read_record(row)
+        except Erased as error:
+            raise HTTPException(410, "This customer has been erased") from error
+        except Damaged as error:
+            raise HTTPException(500, f"Record failed its integrity check: {error}")
+
     caller = Depends(require(settings.api_key, settings.admin_key))
     admin = Depends(require(settings.admin_key))
 
@@ -123,8 +217,13 @@ def build(settings: Settings, **transports) -> FastAPI:
         if error.service == "clarium" and error.status in (403, 409, 422):
             return JSONResponse({"detail": error.detail}, status_code=error.status)
         logger.error("%s", error)
+        problem = (
+            "is not the version Parallax needs"
+            if isinstance(error, WrongVersion)
+            else "is unavailable"
+        )
         return JSONResponse(
-            {"detail": f"{error.service} is unavailable, so nothing was decided"},
+            {"detail": f"{error.service} {problem}, so nothing was decided"},
             status_code=503,
             headers={"Retry-After": "5"},
         )
@@ -150,9 +249,17 @@ def build(settings: Settings, **transports) -> FastAPI:
         outcome: Optional[Literal["approve", "review", "block"]] = None,
         since: Optional[datetime] = None,
         limit: int = Query(100, ge=1, le=MAX_SELECTED),
+        customer_id: Optional[Identifier] = None,
+        newest_first: bool = False,
         service: Parallax = Depends(parallax),
     ):
-        rows = await service.decisions(since=since, outcome=outcome, limit=limit)
+        rows = await service.decisions(
+            since=since,
+            outcome=outcome,
+            limit=limit,
+            customer_id=customer_id,
+            newest_first=newest_first,
+        )
         return [
             {
                 "decision_id": row.decision_id,
@@ -167,15 +274,7 @@ def build(settings: Settings, **transports) -> FastAPI:
 
     @app.get("/v1/decisions/{decision_id}", dependencies=[admin])
     async def get_decision(decision_id: str, service: Parallax = Depends(parallax)):
-        row = await service.find(decision_id=decision_id)
-        if not row:
-            raise HTTPException(404, "No such decision")
-        try:
-            record = await service.read_record(row)
-        except Erased as error:
-            raise HTTPException(410, "This customer has been erased") from error
-        except Damaged as error:
-            raise HTTPException(500, f"Record failed its integrity check: {error}")
+        row, record = await record_of(service, decision_id)
         return {
             "record": record,
             "record_hash": row.record_hash,
@@ -183,6 +282,88 @@ def build(settings: Settings, **transports) -> FastAPI:
             "public_key": service.keys.public_key(),
             "sealed": row.sealed_at is not None,
         }
+
+    @app.get("/v1/decisions/{decision_id}/receipt", dependencies=[admin])
+    async def get_receipt(
+        decision_id: str,
+        include_record: bool = False,
+        service: Parallax = Depends(parallax),
+    ):
+        row, record = await record_of(service, decision_id)
+        return issue(service.keys, record, row.record_hash, include_record)
+
+    @app.get("/v1/public-key")
+    async def public_key(service: Parallax = Depends(parallax)):
+        return {"algorithm": "Ed25519", "public_key": service.keys.public_key()}
+
+    @app.post("/v1/bank/connect", dependencies=[admin])
+    async def bank_connect(
+        body: Connect,
+        service: Parallax = Depends(parallax),
+        feed: BridgeX = Depends(bridgex),
+    ):
+        return await connect(service, feed, body.institution_id)
+
+    @app.post("/v1/bank/webhook")
+    async def bank_webhook(
+        request: Request,
+        x_bridgex_signature: str = Header(""),
+        service: Parallax = Depends(parallax),
+        feed: BridgeX = Depends(bridgex),
+    ):
+        """No API key: BridgeX proves itself by signing the body."""
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > MAX_WEBHOOK_BYTES:
+                raise HTTPException(413, "Body too large")
+        try:
+            await verify_signature(service, bytes(raw), x_bridgex_signature)
+        except NotConnected as error:
+            raise HTTPException(409, "The bank feed is not connected") from error
+        except BadSignature as error:
+            raise HTTPException(401, "Bad signature") from error
+        try:
+            return await intake(service, feed, json.loads(raw))
+        except (KeyError, TypeError, ValueError, AttributeError) as error:
+            raise HTTPException(422, "Not a BridgeX event") from error
+
+    @app.get("/v1/drift", dependencies=[admin])
+    async def drift_status(service: Parallax = Depends(parallax)):
+        name = settings.model_name
+        return {"model": name, "mode": await current_mode(service.sessions, name)}
+
+    @app.post("/v1/drift/baseline", dependencies=[admin])
+    async def drift_baseline(
+        service: Parallax = Depends(parallax), detector: Drift = Depends(drift)
+    ):
+        try:
+            return await set_baseline(service, detector)
+        except NotReady as error:
+            raise HTTPException(409, str(error)) from error
+
+    @app.post("/v1/drift/check", dependencies=[admin])
+    async def drift_check(
+        service: Parallax = Depends(parallax), detector: Drift = Depends(drift)
+    ):
+        try:
+            return await check(service, detector)
+        except NotReady as error:
+            raise HTTPException(409, str(error)) from error
+
+    @app.post("/v1/drift/resume", dependencies=[admin])
+    async def drift_resume(service: Parallax = Depends(parallax)):
+        """A person gives the model its say back."""
+        await resume(service.sessions, settings.model_name)
+        return {"model": settings.model_name, "mode": LIVE}
+
+    @app.get("/ui", include_in_schema=False)
+    @app.get("/ui/{name}", include_in_schema=False)
+    async def ui(name: str = ""):
+        """The dashboard holds no data: it asks the API with the key you type."""
+        if name not in UI_FILES:
+            raise HTTPException(404, "Not found")
+        return FileResponse(UI / UI_FILES[name], headers=UI_HEADERS)
 
     @app.delete("/v1/customers/{customer_id}/key", dependencies=[admin])
     async def erase(customer_id: str, service: Parallax = Depends(parallax)):

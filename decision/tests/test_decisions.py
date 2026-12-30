@@ -1,5 +1,6 @@
 """Deciding, recording, retrying and failing."""
 
+import json
 import sqlite3
 from contextlib import closing
 
@@ -126,3 +127,30 @@ def test_a_blocked_verdict_wins_over_a_low_score():
     clear = {"status": "clear", "flagged": False, "flag_reasons": []}
     assert decide(clear, 0.99, thresholds)[0] == "block"
     assert digest(b"") != digest(b" ")
+
+
+def test_an_unchanged_clarium_is_named_and_not_a_500(client, pay, world):
+    original = world.clarium
+
+    def without(request):
+        reply = original(request)
+        body = json.loads(reply.content)
+        body.pop("evaluation", None)
+        return httpx.Response(reply.status_code, json=body)
+
+    world.clarium = without
+    reply = pay("a", expect=503)
+    assert "not the version" in reply["detail"]
+
+
+def test_an_unchanged_cortex_sends_the_payment_to_review(client, pay, world):
+    original = world.cortex
+
+    def without(request):
+        body = json.loads(original(request).content)
+        del body["artifact_sha256"]
+        return httpx.Response(200, json=body)
+
+    world.cortex = without
+    reply = pay("a")
+    assert reply["outcome"] == "review" and reply["score"] is None

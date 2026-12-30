@@ -453,6 +453,41 @@ paths:
       responses:
         "200": { description: Token list }
 
+  /sandbox/transactions:
+    post:
+      summary: Add a transaction to a sandbox link, to test an integration
+      tags: [Sandbox]
+      description: >-
+        Sandbox apps only. The next sync announces it with a transactions.new
+        webhook.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [institution_id, amount, merchant_name]
+              properties:
+                institution_id:
+                  type: string
+                amount:
+                  type: number
+                  description: Positive leaves the account, negative comes in
+                merchant_name:
+                  type: string
+                  maxLength: 100
+      responses:
+        "201":
+          description: The transaction
+        "400":
+          description: Invalid body, or too many added transactions
+        "403":
+          description: Not a sandbox app
+        "404":
+          description: No active link for the institution
+        "409":
+          description: The first sync of the link has not run yet
+
   /admin/webhooks:
     get:
       summary: All webhook deliveries

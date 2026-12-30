@@ -1,8 +1,9 @@
 """
 Run Parallax and the services it uses as local processes, without Docker.
 
-Needs PostgreSQL with TimescaleDB, Redis, psql on PATH, and Python environments
-holding each service's requirements:
+Needs PostgreSQL with TimescaleDB, Redis, psql and node on PATH, BridgeX built
+(npm ci && npm run build in services/bridgex/server), and Python environments
+holding each service's requirements (Cortex's include drift-detection's):
 
     PG_URL=postgresql://user:password@localhost:5432 REDIS_URL=redis://localhost:6379 \\
     python scripts/local_stack.py demo \\
@@ -10,8 +11,8 @@ holding each service's requirements:
         --cortex-python .venvs/cortex/bin/python \\
         --datasync-python .venvs/datasync/bin/python
 
-The databases parallax_clarium, parallax_cortex, parallax_datasync and
-parallax_decisions are dropped and created again on every start.
+The databases parallax_clarium, parallax_cortex, parallax_datasync,
+parallax_bridgex and parallax_decisions are dropped and created on every start.
 """
 
 import argparse
@@ -57,8 +58,11 @@ class Stack:
 
     def serve(self, name: str, python: str, app: str, cwd: Path, env: dict, *extra):
         port = free_port()
-        log = (self.work / f"{name}.log").open("w")
         command = [python, "-m", "uvicorn", app, "--port", str(port), *extra]
+        return self.launch(name, command, cwd, env, port)
+
+    def launch(self, name: str, command: list, cwd: Path, env: dict, port: int):
+        log = (self.work / f"{name}.log").open("w")
         process = subprocess.Popen(
             command, cwd=cwd, env=env, stdout=log, stderr=subprocess.STDOUT
         )
@@ -195,6 +199,39 @@ def start(stack: Stack, args, server: str, redis: str) -> dict:
         datasync_env,
     )
 
+    drift = stack.serve(
+        "drift-detection",
+        args.cortex_python,
+        "src.main:app",
+        SERVICES / "cortex/drift-detection",
+        cortex_env,
+    )
+
+    bank_home = SERVICES / "bridgex/server"
+    if not (bank_home / "dist/index.js").exists():
+        raise SystemExit("Build BridgeX first: npm ci && npm run build")
+    bank_db = fresh_database(server, "parallax_bridgex")
+    for name in ("init.sql", "seed.sql"):
+        psql(bank_db, "-f", str(SERVICES / "bridgex/infra/postgres" / name))
+    bank_port, parallax_port = free_port(), free_port()
+    bank_env = {
+        **base,
+        "PORT": str(bank_port),
+        "DATABASE_URL": bank_db,
+        "REDIS_URL": f"{redis}/14",
+        "ENCRYPTION_KEY": secrets.token_hex(32),
+        "ALLOW_PRIVATE_WEBHOOKS": "true",
+        "SYNC_INTERVAL_MS": "3000",
+    }
+    bridgex = stack.launch(
+        "bridgex", ["node", "dist/index.js"], bank_home, bank_env, bank_port
+    )
+    feed = {
+        "BRIDGEX_URL": bridgex,
+        "BRIDGEX_CLIENT_ID": "sandbox_client_id",
+        "BRIDGEX_CLIENT_SECRET": "sandbox_client_secret",
+    }
+
     decisions_db = fresh_database(server, "parallax_decisions")
     client = {
         "PARALLAX_API_KEY": key["api"],
@@ -215,16 +252,17 @@ def start(stack: Stack, args, server: str, redis: str) -> dict:
         "CORTEX_API_KEY": key["cortex_write"],
         "DATASYNC_URL": datasync,
         "DATASYNC_API_KEY": key["datasync"],
+        **feed,
+        "BRIDGEX_CALLBACK_URL": f"http://127.0.0.1:{parallax_port}/v1/bank/webhook",
+        "CORTEX_DRIFT_URL": drift,
+        "CORTEX_DRIFT_KEY": key["cortex"],
     }
-    client["PARALLAX_URL"] = stack.serve(
-        "parallax",
-        args.parallax_python,
-        "parallax_decision.api:create_app",
-        ROOT / "decision",
-        parallax_env,
-        "--factory",
+    command = [args.parallax_python, "-m", "uvicorn", "--factory"]
+    command += ["parallax_decision.api:create_app", "--port", str(parallax_port)]
+    client["PARALLAX_URL"] = stack.launch(
+        "parallax", command, ROOT / "decision", parallax_env, parallax_port
     )
-    return client
+    return {**client, **feed}
 
 
 def main() -> None:

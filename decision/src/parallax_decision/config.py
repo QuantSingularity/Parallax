@@ -27,6 +27,17 @@ class Settings:
     market_symbol: str = "BTC/USD"
     review_score: float = 0.60
     block_score: float = 0.95
+    # The bank feed is off until a BridgeX address is given.
+    bridgex_url: str = ""
+    bridgex_client_id: str = ""
+    bridgex_client_secret: str = ""
+    bridgex_callback_url: str = "http://parallax:8100/v1/bank/webhook"
+    # The drift guard is off until Cortex's drift service is given.
+    drift_url: str = ""
+    drift_api_key: str = ""
+    drift_window: int = 200
+    drift_psi: float = 0.25
+    drift_check_seconds: int = 0  # 0: only when asked
 
     def __post_init__(self) -> None:
         for name in ("api_key", "admin_key"):
@@ -40,6 +51,8 @@ class Settings:
         Fernet(self.master_key)  # raises on a malformed key
         if len(base64.b64decode(self.signing_key, validate=True)) != 32:
             raise ValueError("PARALLAX_SIGNING_KEY must be 32 bytes in base64")
+        if self.drift_window < 50:
+            raise ValueError("PARALLAX_DRIFT_WINDOW must be at least 50")
         if not 0 <= self.review_score <= self.block_score <= 1:
             raise ValueError("Scores must satisfy 0 <= review <= block <= 1")
 
@@ -70,4 +83,14 @@ def load_settings(env: Optional[Mapping[str, str]] = None) -> Settings:
         market_symbol=env.get("PARALLAX_MARKET_SYMBOL") or "BTC/USD",
         review_score=float(env.get("PARALLAX_REVIEW_SCORE") or 0.60),
         block_score=float(env.get("PARALLAX_BLOCK_SCORE") or 0.95),
+        bridgex_url=env.get("BRIDGEX_URL", ""),
+        bridgex_client_id=env.get("BRIDGEX_CLIENT_ID", ""),
+        bridgex_client_secret=env.get("BRIDGEX_CLIENT_SECRET", ""),
+        bridgex_callback_url=env.get("BRIDGEX_CALLBACK_URL")
+        or "http://parallax:8100/v1/bank/webhook",
+        drift_url=env.get("CORTEX_DRIFT_URL", ""),
+        drift_api_key=env.get("CORTEX_DRIFT_KEY", ""),
+        drift_window=int(env.get("PARALLAX_DRIFT_WINDOW") or 200),
+        drift_psi=float(env.get("PARALLAX_DRIFT_PSI") or 0.25),
+        drift_check_seconds=int(env.get("PARALLAX_DRIFT_CHECK_SECONDS") or 0),
     )

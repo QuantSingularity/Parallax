@@ -32,6 +32,10 @@ class World:
         self.model_weight = {"1": 0.0, "2": 0.9}
         self.artifacts = {"1": "1" * 64, "2": "2" * 64}
         self.calls = []
+        self.transactions = []
+        self.references = {}
+        self.links = []
+        self.webhook_secret = "w" * 64
 
     def verdict(self, evaluation):
         amount = evaluation["facts"]["amount"]
@@ -109,6 +113,30 @@ class World:
             },
         )
 
+    def bridgex(self, request):
+        path = request.url.path
+        if path == "/v1/webhooks":
+            return httpx.Response(201, json={"webhook_secret": self.webhook_secret})
+        if path == "/v1/link/create":
+            self.links.append(_body(request)["institution_id"])
+            return httpx.Response(201, json={})
+        offset = int(request.url.params["offset"])
+        page = self.transactions[offset : offset + 2]  # small pages on purpose
+        total = len(self.transactions)
+        return httpx.Response(200, json={"transactions": page, "total": total})
+
+    def drift(self, request):
+        body = _body(request)
+        feature = body["feature_name"]
+        if request.url.path == "/reference/":
+            self.references[feature] = body["samples"]
+            return httpx.Response(201, json={})
+        mean = lambda values: sum(values) / len(values)
+        before, now = mean(self.references[feature]), mean(body["current_samples"])
+        statistic = 1.0 if abs(now - before) > abs(before) * 0.5 + 1e-9 else 0.0
+        report = {"test_type": "psi", "statistic": statistic}
+        return httpx.Response(201, json=[{"test_type": "ks", "statistic": 1}, report])
+
     def datasync(self, request):
         bars = [{"close": 100 + i % 3} for i in range(24)]
         return httpx.Response(200, json={"bars": bars})
@@ -146,12 +174,19 @@ def settings(tmp_path):
         cortex_api_key="c",
         datasync_url="http://datasync",
         datasync_api_key="d",
+        bridgex_url="http://bridgex",
+        bridgex_client_id="id",
+        bridgex_client_secret="secret",
+        drift_url="http://drift",
+        drift_api_key="k",
+        drift_window=50,
     )
 
 
 @pytest.fixture
 def client(world, settings):
-    transports = {s: world.transport(s) for s in ("clarium", "cortex", "datasync")}
+    services = ("clarium", "cortex", "datasync", "bridgex", "drift")
+    transports = {s: world.transport(s) for s in services}
     with TestClient(build(settings, **transports)) as client:
         yield client
 
