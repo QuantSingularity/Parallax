@@ -15,8 +15,6 @@ from datetime import datetime, timedelta, timezone
 from functools import partial
 from typing import List, NamedTuple, Optional, Set, Union
 
-from prometheus_client import start_http_server
-
 from common.config import env_bool, env_list, env_secret
 from common.runtime import (
     ThrottledLogger,
@@ -26,12 +24,8 @@ from common.runtime import (
 )
 from ingest.src import metrics
 from kafka_producer.src.producer import flush_and_stop, publish_bar, publish_tick
-from normalize.src.models import (
-    AssetClass,
-    NormalizedBar,
-    NormalizedTick,
-    Timeframe,
-)
+from normalize.src.models import AssetClass, NormalizedBar, NormalizedTick, Timeframe
+from prometheus_client import start_http_server
 from store.src.batch import BatchWriter
 from store.src.cache import cache_price, close_redis, push_tick_to_stream
 from store.src.timescale import (

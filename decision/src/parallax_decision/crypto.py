@@ -1,0 +1,73 @@
+"""Hashing, signing and per customer encryption of decision records."""
+
+import base64
+import hashlib
+import hmac
+import json
+from typing import Any
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+    Ed25519PrivateKey,
+    Ed25519PublicKey,
+)
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+
+def canonical(value: Any) -> bytes:
+    """One byte form for one value, so that a hash means something."""
+    return json.dumps(
+        value,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    ).encode()
+
+
+def digest(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+class Keys:
+    def __init__(self, master_key: str, signing_key: str):
+        self._master = Fernet(master_key)
+        self._reference_key = hashlib.sha256(b"reference:" + master_key.encode())
+        self._signer = Ed25519PrivateKey.from_private_bytes(
+            base64.b64decode(signing_key)
+        )
+
+    def reference(self, value: str) -> str:
+        """A stable alias, so that tables hold no raw customer ids or names."""
+        return hmac.new(
+            self._reference_key.digest(), value.encode(), hashlib.sha256
+        ).hexdigest()
+
+    def new_customer_key(self) -> str:
+        return self._master.encrypt(Fernet.generate_key()).decode()
+
+    def _customer(self, wrapped: str) -> Fernet:
+        return Fernet(self._master.decrypt(wrapped.encode()))
+
+    def encrypt(self, wrapped: str, data: bytes) -> str:
+        return self._customer(wrapped).encrypt(data).decode()
+
+    def decrypt(self, wrapped: str, token: str) -> bytes:
+        return self._customer(wrapped).decrypt(token.encode())
+
+    def sign(self, record_hash: str) -> str:
+        return base64.b64encode(self._signer.sign(record_hash.encode())).decode()
+
+    def public_key(self) -> str:
+        raw = self._signer.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+        return base64.b64encode(raw).decode()
+
+
+def verify(public_key: str, record_hash: str, signature: str) -> bool:
+    try:
+        key = Ed25519PublicKey.from_public_bytes(base64.b64decode(public_key))
+        key.verify(base64.b64decode(signature), record_hash.encode())
+    except (InvalidSignature, ValueError):
+        return False
+    return True

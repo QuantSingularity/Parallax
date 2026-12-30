@@ -12,7 +12,6 @@ from enum import Enum
 from typing import List, Optional, Sequence
 
 import asyncpg
-
 from normalize.src.models import NormalizedAltData, NormalizedBar, NormalizedTick
 
 logger = logging.getLogger("datasync.store")
@@ -390,12 +389,14 @@ async def query_alt_data(
 async def query_symbols() -> List[dict]:
     """Every symbol that has stored ticks or bars."""
     pool = await get_pool()
-    rows = await pool.fetch("""
+    rows = await pool.fetch(
+        """
         SELECT symbol, asset_class FROM ticks
         UNION
         SELECT symbol, asset_class FROM bars
         ORDER BY symbol
-        """)
+        """
+    )
     return [dict(r) for r in rows]
 
 

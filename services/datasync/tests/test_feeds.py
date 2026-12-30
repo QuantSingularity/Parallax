@@ -7,7 +7,6 @@ from decimal import Decimal
 
 import pytest
 import websockets
-
 from common.config import env_list, env_secret
 from ingest.src import alpaca_client, polygon_client, streaming
 from ingest.src.streaming import AuthError

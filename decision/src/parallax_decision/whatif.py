@@ -1,0 +1,165 @@
+"""
+What if: run past decisions under changed rules, thresholds or another model.
+
+Read only. It calls no route that creates a case, webhook, audit event or
+prediction log, and it writes nothing. What the rules were told about a payment
+is taken from its record, so changes to how facts are gathered (the velocity
+window, the watch lists) cannot be simulated here.
+"""
+
+import copy
+from collections import Counter
+from typing import Annotated, Any, Dict, List, Optional
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from .database import Decision
+from .outcome import decide
+from .replay import load, model_scores
+from .service import Parallax
+
+
+class BadChange(ValueError):
+    pass
+
+
+Countries = List[Annotated[str, StringConstraints(pattern=r"^[A-Z]{2}$")]]
+Money = Optional[Annotated[float, Field(ge=0, allow_inf_nan=False)]]
+Share = Annotated[float, Field(ge=0, le=1)]
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+# Only what the rule engine reads, so that a misspelt setting is an error and
+# not a simulation in which nothing changes.
+class Limits(_Strict):
+    cash_reporting_threshold: Money = None
+    max_single_transaction: Money = None
+    daily_aggregate_limit: Money = None
+
+
+class AmlRules(_Strict):
+    ctr_threshold: Money = None  # wins over cash_reporting_threshold
+    structuring_detection: bool = False
+
+
+class Geography(_Strict):
+    blocked_countries: Countries = []
+    high_risk_countries: Countries = []
+    enhanced_monitoring: Countries = []
+
+
+class RulePatch(_Strict):
+    transaction_limits: Limits = Limits()
+    aml_rules: AmlRules = AmlRules()
+    geographic_restrictions: Geography = Geography()
+
+
+class PolicyPatch(_Strict):
+    amount_threshold_usd: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 0
+    high_risk_score: Share = 0
+    velocity_max_transactions: Annotated[int, Field(ge=0)] = 0
+
+
+class ThresholdPatch(_Strict):
+    review_score: Share = 0
+    block_score: Share = 0
+
+
+class Changes(_Strict):
+    """Only the settings named are changed."""
+
+    rules: Dict[str, RulePatch] = {}  # by jurisdiction code, or "*" for all
+    policy: PolicyPatch = PolicyPatch()
+    thresholds: ThresholdPatch = ThresholdPatch()
+    model_version: Optional[
+        Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]{1,64}$")]
+    ] = None
+
+    def patch(self) -> Dict[str, Any]:
+        return self.model_dump(exclude_unset=True)
+
+
+def merge(base: Any, patch: Any) -> Any:
+    """Patch mappings key by key. Anything else, lists included, is replaced."""
+    if not isinstance(base, dict) or not isinstance(patch, dict):
+        return copy.deepcopy(patch)
+    result = dict(base)
+    for key, value in patch.items():
+        result[key] = merge(base.get(key), value)
+    return result
+
+
+def altered(evaluation: Dict[str, Any], changes: Dict[str, Any]) -> Dict[str, Any]:
+    result = copy.deepcopy(evaluation)
+    patches = changes.get("rules") or {}
+    for code in result["rulesets"]:
+        for key in ("*", code):
+            if key in patches:
+                result["rulesets"][code] = merge(result["rulesets"][code], patches[key])
+    result["policy"].update(changes.get("policy") or {})
+    return result
+
+
+async def what_if(
+    parallax: Parallax,
+    rows: List[Decision],
+    requested: Changes,
+) -> Dict[str, Any]:
+    changes = requested.patch()
+    if not any(changes.values()):
+        raise BadChange("Name at least one change")
+    records, damaged, erased = await load(parallax, rows)
+    codes = {c for _, r in records for c in r["rules"]["evaluation"]["rulesets"]}
+    unused = set(changes.get("rules") or {}) - codes - {"*"}
+    if records and unused:
+        raise BadChange(
+            f"No decision used rules for {', '.join(sorted(unused))}; "
+            f"they used {', '.join(sorted(codes))}"
+        )
+
+    verdicts = await parallax.clarium.evaluate(
+        [altered(r["rules"]["evaluation"], changes) for _, r in records]
+    )
+    version: Optional[str] = changes.get("model_version")
+    rescored: Dict[str, Dict[str, Any]] = {}
+    if version:
+        rescored = await model_scores(
+            parallax,
+            [
+                (row.decision_id, r["model"]["name"], version, r["model"]["features"])
+                for row, r in records
+            ],
+        )
+        failures = [v["error"] for v in rescored.values() if "error" in v]
+        if failures:
+            raise BadChange(f"Cannot score with version {version}: {failures[0]}")
+
+    changed, moves = [], Counter()
+    for (row, record), verdict in zip(records, verdicts):
+        thresholds = {**record["thresholds"], **(changes.get("thresholds") or {})}
+        score = rescored[row.decision_id]["score"] if version else row.score
+        outcome, reasons = decide(verdict, score, thresholds)
+        if outcome == row.outcome:
+            continue
+        moves[f"{row.outcome} -> {outcome}"] += 1
+        changed.append(
+            {
+                "decision_id": row.decision_id,
+                "transaction_id": row.transaction_id,
+                "before": row.outcome,
+                "after": outcome,
+                "reasons": reasons,
+            }
+        )
+
+    return {
+        "evaluated": len(records),
+        "unchanged": len(records) - len(changed),
+        "erased": erased,
+        "unreadable": sorted(damaged),
+        "moves": dict(sorted(moves.items())),
+        "changed": changed,
+    }

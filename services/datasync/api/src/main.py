@@ -24,11 +24,6 @@ from decimal import Decimal
 from typing import List, Optional, Tuple
 
 import asyncpg
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path, Query, Request
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
-from prometheus_fastapi_instrumentator import Instrumentator
-
 from api.src import security
 from api.src.subscriptions import (
     create_subscription,
@@ -36,12 +31,16 @@ from api.src.subscriptions import (
     list_subscriptions,
 )
 from common.runtime import configure_logging
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Path, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from normalize.src.models import (
     AltDataType,
     SubscriptionRequest,
     SubscriptionResponse,
     Timeframe,
 )
+from prometheus_fastapi_instrumentator import Instrumentator
 from store.src.cache import (
     BARS_CACHE_TTL,
     CACHE_TTL,

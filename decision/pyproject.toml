@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "parallax-ledger"
+version = "0.1.0"
+description = "Money decisions that can be replayed exactly and re-run under new rules"
+requires-python = ">=3.11"
+dependencies = [
+    "aiosqlite==0.22.1",
+    "asyncpg==0.32.0",
+    "cryptography==51.0.1",
+    "fastapi==0.168.4",
+    "httpx==0.29.0",
+    "sqlalchemy[asyncio]==2.1.10",
+    "uvicorn==0.29.0",
+]
+
+[project.optional-dependencies]
+test = ["pytest==9.2.0", "pytest-asyncio==1.5.0", "pytest-cov==7.1.0"]
+
+[project.scripts]
+parallax = "parallax_decision.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["src"]
+testpaths = ["tests"]
