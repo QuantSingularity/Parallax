@@ -170,6 +170,21 @@ async def screen_applicant(
     )
 
 
+async def screen_counterparties(
+    names: Iterable[Optional[str]],
+) -> Optional[Dict[str, Any]]:
+    """
+    Screen the names on a payment. Returns None when screening is not required or
+    no name was given. The worst result wins and no name is recorded.
+    """
+    present = [name for name in names if name and name.strip()]
+    if not settings.sanctions_required or not present:
+        return None
+    results = [await asyncio.to_thread(_screen, name, [], []) for name in present]
+    worst = (POSSIBLE_MATCH, UNAVAILABLE, UNSCREENABLE, CLEAR)
+    return audit_summary(min(results, key=lambda r: worst.index(r["status"])))
+
+
 def audit_summary(screening: Dict[str, Any]) -> Dict[str, Any]:
     """What goes into the permanent log: no names and no dates of birth."""
     return {

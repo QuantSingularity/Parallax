@@ -1,7 +1,7 @@
 """AML transaction screening and case review."""
 
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -42,6 +42,31 @@ _REPLAY_FIELDS = (
 )
 
 
+CLOCK_SKEW = timedelta(minutes=5)
+
+
+def _utc(value: Optional[datetime]) -> Optional[datetime]:
+    # SQLite returns naive datetimes that are already UTC.
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _check_time(occurred_at: Optional[datetime]) -> None:
+    if occurred_at is None:
+        return
+    now = datetime.now(timezone.utc)
+    oldest = now - timedelta(days=settings.aml_max_backdate_days)
+    if not oldest <= occurred_at <= now + CLOCK_SKEW:
+        raise HTTPException(
+            422,
+            f"occurred_at must be within the last {settings.aml_max_backdate_days} "
+            "days and not in the future",
+        )
+
+
 def _replay(
     existing: AMLCheck, body: AMLCheckRequest, requested: Dict[str, Dict]
 ) -> AMLCheck:
@@ -49,6 +74,7 @@ def _replay(
     same = (
         all(getattr(existing, f) == getattr(body, f) for f in _REPLAY_FIELDS)
         and abs(float(existing.amount) - body.amount) < 0.0001
+        and _utc(existing.occurred_at) == _utc(body.occurred_at)
         and set(requested) <= set(existing.jurisdiction.split(","))
     )
     if not same:
@@ -93,6 +119,7 @@ async def aml_check(
     existing = (await db.execute(by_transaction)).scalar_one_or_none()
     if existing:
         return _replay(existing, body, requested)
+    _check_time(body.occurred_at)
     if settings.aml_require_kyc and not body.user_id:
         raise HTTPException(422, "user_id is required")
     rulesets = dict(requested)
@@ -121,6 +148,8 @@ async def aml_check(
         pep_match=result.pep_match,
         pep_match_details=result.pep_details,
         pep_screened=result.pep_screened,
+        evaluation=result.evaluation,
+        screening_details=result.screening_details,
         status=result.status,
         checked_at=datetime.now(timezone.utc),
     )
@@ -157,6 +186,8 @@ async def aml_check(
             "flag_reasons": result.flag_reasons,
             "pep_match": result.pep_match,
             "pep_screened": result.pep_screened,
+            "occurred_at": body.occurred_at and _utc(body.occurred_at).isoformat(),
+            "screening": result.screening_details,
         },
         ip_address=client_ip(request),
     )

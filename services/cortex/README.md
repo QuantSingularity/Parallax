@@ -473,13 +473,14 @@ model cannot be deleted while it is deployed or being retrained.
 
 ### Serving (`:8003`)
 
-| Method   | Endpoint                | Role  | Description            |
-| -------- | ----------------------- | ----- | ---------------------- |
-| `POST`   | `/predict/{model_name}` | read  | Run inference          |
-| `GET`    | `/predict/loaded`       | read  | Models being served    |
-| `POST`   | `/deployments/`         | admin | Deploy a model version |
-| `GET`    | `/deployments/`         | read  | List deployments       |
-| `DELETE` | `/deployments/{model}`  | admin | Undeploy a model       |
+| Method   | Endpoint                                   | Role  | Description                   |
+| -------- | ------------------------------------------ | ----- | ----------------------------- |
+| `POST`   | `/predict/{model_name}`                    | read  | Run inference                 |
+| `POST`   | `/predict/{model_name}/versions/{v}/score` | write | Score any version, not logged |
+| `GET`    | `/predict/loaded`                          | read  | Models being served           |
+| `POST`   | `/deployments/`                            | admin | Deploy a model version        |
+| `GET`    | `/deployments/`                            | read  | List deployments              |
+| `DELETE` | `/deployments/{model}`                     | admin | Undeploy a model              |
 
 One prediction request takes up to 10000 rows. Set `return_proba` to get class
 probabilities.

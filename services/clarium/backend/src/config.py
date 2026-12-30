@@ -87,6 +87,10 @@ class Settings(BaseSettings):
     aml_velocity_window_minutes: int = 60
     aml_velocity_max_transactions: int = 10
     aml_high_risk_score: float = 0.70
+    # How far back a service may date a payment (occurred_at).
+    aml_max_backdate_days: int = Field(90, ge=0)
+    # Payment checks allowed per caller address per minute.
+    aml_check_rate_limit: int = Field(100, gt=0)
 
     webhook_max_retries: int = 3
     webhook_retry_backoff_seconds: int = 30

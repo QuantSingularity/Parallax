@@ -8,6 +8,8 @@ import httpx
 import pytest
 from cortex_sdk import CortexConflictError, CortexError, CortexNotFoundError
 
+from conftest import READ_KEY, WRITE_KEY
+
 
 def wait_for(condition, timeout=60):
     deadline = time.monotonic() + timeout
@@ -131,6 +133,15 @@ def test_artifact_upload_is_immutable(client, tmp_path):
     assert status_of(lambda: client.serving.deploy("files", "1")) == 422
 
 
+def _predictions_served(stack) -> list:
+    text = httpx.get(stack.url("serving") + "/metrics").text
+    return [
+        line
+        for line in text.splitlines()
+        if line.startswith("cortex_predictions_total")
+    ]
+
+
 def test_retrain_promote_deploy_predict(client, stack):
     client.registry.create_model("fraud")
     job_id = client.scheduler.trigger("fraud")["job_id"]
@@ -152,6 +163,22 @@ def test_retrain_promote_deploy_predict(client, stack):
     second = client.serving.predict("fraud", [shuffled], return_proba=True)
     assert first["predictions"] == second["predictions"]
     assert first["predictions"][0][1] > 0.8 and not first["is_mock"]
+    assert first["artifact_sha256"] == registered["artifact_sha256"]
+    served = _predictions_served(stack)
+    url = f"{stack.url('serving')}/predict/fraud/versions/{version}/score"
+    body = {"features": [row], "return_proba": True}
+    scored = httpx.post(url, json=body, headers={"X-API-Key": WRITE_KEY})
+    assert scored.status_code == 200, scored.text
+    assert scored.json()["predictions"] == first["predictions"]
+    assert scored.json()["artifact_sha256"] == registered["artifact_sha256"]
+    assert _predictions_served(stack) == served  # not counted as live traffic
+    denied = httpx.post(url, json=body, headers={"X-API-Key": READ_KEY})
+    assert denied.status_code == 403
+    missing = url.replace(f"/{version}/", "/999/")
+    assert (
+        httpx.post(missing, json=body, headers={"X-API-Key": WRITE_KEY}).status_code
+        == 404
+    )
     assert status_of(lambda: client.serving.predict("fraud", [{"amount": 1}])) == 422
     metrics = httpx.get(stack.url("model-registry") + "/metrics").text
     assert "cortex_models_in_production 0.0" not in metrics

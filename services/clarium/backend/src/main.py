@@ -18,7 +18,7 @@ from .database import AsyncSessionLocal, init_db
 from .middleware.metrics import MetricsMiddleware
 from .middleware.rate_limit import RateLimitMiddleware
 from .models import PEPEntry
-from .routers import admin, aml, audit, kyc, rules, webhooks
+from .routers import admin, aml, audit, evidence, kyc, rules, webhooks
 from .services import metrics
 from .services.rule_engine import get_rule_engine
 from .services.sanctions import list_status
@@ -78,6 +78,7 @@ app.add_middleware(MetricsMiddleware)
 app.include_router(kyc.router, prefix="/kyc", tags=["KYC"])
 app.include_router(aml.router, prefix="/aml", tags=["AML"])
 app.include_router(audit.router, prefix="/audit", tags=["Audit Trail"])
+app.include_router(evidence.router, prefix="/evidence", tags=["Decision evidence"])
 app.include_router(webhooks.router, prefix="/webhooks", tags=["Webhooks"])
 app.include_router(rules.router, prefix="/rules", tags=["Jurisdiction Rules"])
 app.include_router(admin.router, prefix="/admin", tags=["Admin"])

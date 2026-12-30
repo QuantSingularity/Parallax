@@ -21,6 +21,8 @@ run "$OLD" -f infra/postgres/migrations/002_v0_2.sql >/dev/null
 run "$OLD" -f infra/postgres/migrations/002_v0_2.sql >/dev/null 2>&1
 run "$OLD" -f infra/postgres/migrations/004_sanctions_screening.sql >/dev/null
 run "$OLD" -f infra/postgres/migrations/004_sanctions_screening.sql >/dev/null 2>&1
+run "$OLD" -f infra/postgres/migrations/005_decision_evidence.sql >/dev/null
+run "$OLD" -f infra/postgres/migrations/005_decision_evidence.sql >/dev/null 2>&1
 run "$NEW" -f infra/postgres/init.sql >/dev/null
 
 # No made up PEP names remain after upgrading, and a fresh database has none.

@@ -173,6 +173,13 @@ docker compose exec -T postgres psql -U clarium -d clarium \
   < infra/postgres/migrations/004_sanctions_screening.sql
 ```
 
+A database created before decision evidence was added needs migration 005:
+
+```bash
+docker compose exec -T postgres psql -U clarium -d clarium \
+  < infra/postgres/migrations/005_decision_evidence.sql
+```
+
 ### Upgrading from 0.1
 
 ```bash
@@ -361,6 +368,24 @@ also accept an administrator key.
 | `GET`   | `/aml/flags`       | admin   | Checks (`flagged_only`, `user_id` filters) |
 | `GET`   | `/aml/flags/{id}`  | admin   | One check in detail                        |
 | `PATCH` | `/aml/review/{id}` | admin   | Move a case (`status` query parameter)     |
+
+### Decision evidence
+
+For services that decide with Clarium and must be able to show why.
+
+| Method | Endpoint                        | Access  | Description                                     |
+| ------ | ------------------------------- | ------- | ----------------------------------------------- |
+| `POST` | `/evidence/evaluate`            | service | Score stored or altered evaluations, no writes  |
+| `POST` | `/evidence/seals`               | service | Put a decision record hash into the audit chain |
+| `GET`  | `/evidence/seals/{decision_id}` | service | Read a sealed hash                              |
+| `POST` | `/evidence/seals/lookup`        | service | Read many sealed hashes                         |
+
+Every `/aml/check` response carries an `evaluation`: the rules, facts, rates and
+thresholds the verdict came from. A check may send `occurred_at`, the time of the
+payment, up to `AML_MAX_BACKDATE_DAYS` (90) in the past. Velocity and daily
+totals are measured from that time. Counterparty and sender names are screened
+against the sanctions list when screening is on, and anything that is not clear
+is held for manual review without saying why.
 
 ### Audit
 

@@ -1,0 +1,230 @@
+# Parallax: the smallest stack that decides, records, replays and re-runs.
+#
+# Only Parallax publishes a port (127.0.0.1:8100). The other services are reached
+# inside this network, so nothing clashes. Each service keeps its own compose
+# file under services/ for running it on its own.
+
+name: parallax
+
+x-healthcheck: &healthcheck
+  interval: 5s
+  timeout: 5s
+  retries: 30
+
+x-cortex: &cortex
+  environment:
+    DATABASE_URL: postgresql://parallax:${POSTGRES_PASSWORD:?run make env}@postgres:5432/parallax_cortex
+    REDIS_URL: redis://redis:6379/2
+    ARTIFACT_ROOT: /artifacts
+    CORTEX_API_KEY: ${CORTEX_ADMIN_KEY:?run make env}
+    CORTEX_WRITE_KEY: ${CORTEX_WRITE_KEY:?run make env}
+    MODEL_REGISTRY_URL: http://model-registry:8002
+
+x-datasync-env: &datasync-env
+  DATABASE_URL: postgresql://parallax:${POSTGRES_PASSWORD:?run make env}@postgres:5432/parallax_datasync
+  REDIS_URL: redis://redis:6379/0
+
+volumes:
+  postgres_data:
+  artifacts:
+
+services:
+  postgres:
+    image: timescale/timescaledb:latest-pg15
+    environment:
+      POSTGRES_USER: parallax
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run make env}
+      POSTGRES_DB: parallax
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init-databases.sh:/docker-entrypoint-initdb.d/20-parallax.sh:ro
+      - ./services/clarium/infra/postgres/init.sql:/schemas/clarium.sql:ro
+      - ./services/datasync/infra/timescaledb/init.sql:/schemas/datasync.sql:ro
+    healthcheck:
+      <<: *healthcheck
+      # Over TCP, so the temporary server used during init does not count.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "parallax"]
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "redis-cli", "ping"]
+
+  clarium:
+    build: ./services/clarium/backend
+    image: parallax/clarium:local
+    environment:
+      DATABASE_URL: postgresql+asyncpg://parallax:${POSTGRES_PASSWORD:?run make env}@postgres:5432/parallax_clarium
+      REDIS_URL: redis://redis:6379/1
+      ENVIRONMENT: development
+      RULES_DIR: /app/rules/jurisdictions
+      SECRET_KEY: ${CLARIUM_SECRET_KEY:?run make env}
+      DATA_ENCRYPTION_KEYS: ${CLARIUM_DATA_ENCRYPTION_KEYS:?run make env}
+      METRICS_TOKEN: ${CLARIUM_METRICS_TOKEN:?run make env}
+      ADMIN_API_KEYS: local:${CLARIUM_ADMIN_KEY:?run make env}
+      SERVICE_API_KEYS: parallax:${CLARIUM_SERVICE_KEY:?run make env}
+      # Parallax checks payments for customers that Clarium has not onboarded.
+      AML_REQUIRE_KYC: "false"
+      AML_CHECK_RATE_LIMIT: "100000"
+      SANCTIONS_SCREENING_ENABLED: "true"
+      SANCTIONS_LIST_DIR: /app/sanctions
+      # The sample watch list is made up and never refreshed. With real lists
+      # set SANCTIONS_DIR to their folder and SANCTIONS_MAX_AGE_HOURS to 72.
+      SANCTIONS_MAX_AGE_HOURS: ${SANCTIONS_MAX_AGE_HOURS:-876000}
+      OCR_SERVICE_URL: mock
+    volumes:
+      - ./services/clarium/rules:/app/rules:ro
+      - ${SANCTIONS_DIR:-./services/clarium/infra/sanctions/sample}:/app/sanctions:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "curl", "-sf", "http://localhost:8000/health"]
+
+  cortex-migrate:
+    <<: *cortex
+    build:
+      context: ./services/cortex
+      dockerfile: model-registry/Dockerfile
+    image: parallax/cortex-registry:local
+    command: python -m cortex_common.migrate
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  model-registry:
+    <<: *cortex
+    image: parallax/cortex-registry:local # built by cortex-migrate
+    pull_policy: never
+    volumes:
+      - artifacts:/artifacts
+    depends_on:
+      cortex-migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      <<: *healthcheck
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8002/ready')"
+
+  serving:
+    <<: *cortex
+    build:
+      context: ./services/cortex
+      dockerfile: serving/Dockerfile
+    image: parallax/cortex-serving:local
+    volumes:
+      - artifacts:/artifacts:ro
+    depends_on:
+      model-registry:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8003/ready')"
+
+  seed-model:
+    image: parallax/cortex-serving:local # built by serving
+    pull_policy: never
+    command:
+      - sh
+      - -c
+      - >-
+        python /parallax/scripts/seed_model.py &&
+        python /parallax/scripts/seed_model.py --version 2 --seed 2 --no-deploy
+    environment:
+      CORTEX_REGISTRY_URL: http://model-registry:8002
+      CORTEX_SERVING_URL: http://serving:8003
+      CORTEX_API_KEY: ${CORTEX_ADMIN_KEY:?run make env}
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./scripts:/parallax/scripts:ro
+      - ./decision/src:/parallax/decision/src:ro
+    depends_on:
+      serving:
+        condition: service_healthy
+
+  datasync:
+    build:
+      context: ./services/datasync
+      dockerfile: api/Dockerfile
+    image: parallax/datasync:local
+    environment:
+      <<: *datasync-env
+      API_KEY: ${DATASYNC_API_KEY:?run make env}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  seed-market:
+    image: parallax/datasync:local # built by datasync
+    pull_policy: never
+    command: python /parallax/scripts/seed_market.py
+    environment:
+      <<: *datasync-env
+      DATASYNC_HOME: /app
+    volumes:
+      - ./scripts:/parallax/scripts:ro
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  parallax:
+    build: ./decision
+    image: parallax/decision:local
+    ports:
+      - "127.0.0.1:${PARALLAX_PORT:-8100}:8100"
+    environment:
+      PARALLAX_API_KEY: ${PARALLAX_API_KEY:?run make env}
+      PARALLAX_ADMIN_KEY: ${PARALLAX_ADMIN_KEY:?run make env}
+      PARALLAX_MASTER_KEY: ${PARALLAX_MASTER_KEY:?run make env}
+      PARALLAX_SIGNING_KEY: ${PARALLAX_SIGNING_KEY:?run make env}
+      PARALLAX_DATABASE_URL: postgresql+asyncpg://parallax:${POSTGRES_PASSWORD:?run make env}@postgres:5432/parallax_decisions
+      CLARIUM_URL: http://clarium:8000
+      CLARIUM_API_KEY: ${CLARIUM_SERVICE_KEY:?run make env}
+      CORTEX_URL: http://serving:8003
+      CORTEX_API_KEY: ${CORTEX_WRITE_KEY:?run make env}
+      DATASYNC_URL: http://datasync:8000
+      DATASYNC_API_KEY: ${DATASYNC_API_KEY:?run make env}
+    depends_on:
+      clarium:
+        condition: service_healthy
+      datasync:
+        condition: service_healthy
+      seed-model:
+        condition: service_completed_successfully
+      seed-market:
+        condition: service_completed_successfully
+
+  # make demo
+  demo:
+    image: parallax/decision:local # built by parallax
+    pull_policy: never
+    profiles: ["demo"]
+    command: python /parallax/scripts/demo.py --model-version 2
+    environment:
+      PARALLAX_URL: http://parallax:8100
+      PARALLAX_API_KEY: ${PARALLAX_API_KEY:?run make env}
+      PARALLAX_ADMIN_KEY: ${PARALLAX_ADMIN_KEY:?run make env}
+    volumes:
+      - ./scripts:/parallax/scripts:ro
+    healthcheck:
+      disable: true
+    depends_on:
+      parallax:
+        condition: service_healthy

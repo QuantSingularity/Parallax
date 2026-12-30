@@ -26,7 +26,6 @@ logger = logging.getLogger("clarium.ratelimit")
 RATE_LIMITS = {
     "/kyc/submit": (10, 60),
     "/kyc/upload": (5, 60),
-    "/aml/check": (100, 60),
 }
 DEFAULT_LIMIT = (200, 60)
 EXEMPT_PATHS = ("/health", "/metrics", "/docs", "/redoc", "/openapi.json")
@@ -45,7 +44,14 @@ def _get_redis() -> aioredis.Redis:
 
 def _bucket(path: str) -> Tuple[str, Tuple[int, int]]:
     """Group by rule, so path parameters cannot be used to get fresh quotas."""
-    for prefix, limit in RATE_LIMITS.items():
+    per_minute = settings.aml_check_rate_limit
+    # A payment service makes one evidence call for each payment it checks.
+    limits = {
+        **RATE_LIMITS,
+        "/aml/check": (per_minute, 60),
+        "/evidence": (max(per_minute, DEFAULT_LIMIT[0]), 60),
+    }
+    for prefix, limit in limits.items():
         if path == prefix or path.startswith(prefix + "/"):
             return prefix, limit
     return "default", DEFAULT_LIMIT

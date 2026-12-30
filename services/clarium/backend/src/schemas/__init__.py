@@ -2,7 +2,14 @@ from datetime import date, datetime
 from enum import Enum
 from typing import Annotated, Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+)
 
 # No slashes, so identifiers are safe in URL paths and logs.
 Identifier = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.:@-]{1,128}$")]
@@ -89,6 +96,8 @@ class AMLCheckRequest(BaseModel):
     destination_country: Optional[CountryCode] = None
     sender_name: Optional[str] = Field(None, max_length=512)
     counterparty_name: Optional[str] = Field(None, max_length=512)
+    # When the payment happened, if not now. Velocity is measured from this time.
+    occurred_at: Optional[AwareDatetime] = None
 
     model_config = ConfigDict(
         json_schema_extra={
@@ -121,6 +130,8 @@ class AMLCheckResponse(BaseModel):
     pep_screened: bool
     status: str
     checked_at: datetime
+    # What the verdict was computed from. See POST /evidence/evaluate.
+    evaluation: Optional[Dict[str, Any]] = None
 
     model_config = ConfigDict(from_attributes=True)
 

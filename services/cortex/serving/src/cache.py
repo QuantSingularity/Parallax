@@ -5,6 +5,7 @@ and replica agrees. The cache only avoids reloading the same artifact.
 """
 
 import asyncio
+from collections import OrderedDict
 from typing import Dict, Tuple
 
 from cortex_common.models import ModelDeployment
@@ -37,4 +38,28 @@ async def get(deployment: ModelDeployment) -> LoadedModel:
             deployment.feature_names,
         )
         put(deployment, model)
+        return model
+
+
+# Versions scored on request, apart from live traffic. Oldest is dropped first.
+MAX_VERSIONS = 4
+_versions: "OrderedDict[Tuple[str, str, str], LoadedModel]" = OrderedDict()
+
+
+async def get_version(name: str, version: str, info: dict) -> LoadedModel:
+    key = (name, version, info.get("artifact_sha256") or "")
+    async with _locks.setdefault(f"version:{name}", asyncio.Lock()):
+        model = _versions.get(key)
+        if model is None:
+            model = await asyncio.to_thread(
+                load_model,
+                info.get("framework"),
+                info["artifact_uri"],
+                info.get("artifact_sha256"),
+                info.get("feature_names"),
+            )
+            _versions[key] = model
+        _versions.move_to_end(key)
+        while len(_versions) > MAX_VERSIONS:
+            _versions.popitem(last=False)
         return model
