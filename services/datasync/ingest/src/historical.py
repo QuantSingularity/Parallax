@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from typing import List, NamedTuple, Optional
 
 import httpx
+
 from common.config import env_secret
 from normalize.src.alpaca_adapter import alpaca_bar_to_bar
 from normalize.src.models import AssetClass, NormalizedBar, Timeframe

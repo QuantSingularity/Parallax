@@ -61,9 +61,14 @@ CREATE TABLE IF NOT EXISTS aml_checks (
     -- status: clear | flagged | blocked | under_review | escalated | cleared
     checked_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
     reviewed_at         TIMESTAMPTZ,
-    reviewer_id         VARCHAR(256)
+    reviewer_id         VARCHAR(256),
+    occurred_at         TIMESTAMPTZ,
+    evaluation          JSONB,
+    screening_details   TEXT
 );
 
+CREATE INDEX IF NOT EXISTS idx_aml_user_time
+    ON aml_checks (user_id, (COALESCE(occurred_at, checked_at)));
 CREATE UNIQUE INDEX IF NOT EXISTS uq_aml_transaction ON aml_checks(transaction_id);
 CREATE INDEX IF NOT EXISTS idx_aml_user        ON aml_checks(user_id);
 CREATE INDEX IF NOT EXISTS idx_aml_flagged     ON aml_checks(flagged, checked_at DESC);

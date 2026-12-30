@@ -11,6 +11,7 @@ import os
 from typing import Callable, List
 
 import websockets
+
 from common.config import env_secret
 from ingest.src.streaming import HANDSHAKE_TIMEOUT_S, AuthError, ReconnectingClient
 from normalize.src.alpaca_adapter import (

@@ -28,7 +28,12 @@ ENCRYPTED_COLUMNS = {
         "reviewer_notes",
         "sanctions_screening",
     ],
-    "aml_checks": ["sender_name", "counterparty_name", "pep_match_details"],
+    "aml_checks": [
+        "sender_name",
+        "counterparty_name",
+        "pep_match_details",
+        "screening_details",
+    ],
     "webhook_registrations": ["secret"],
 }
 FILE_TOKEN_PREFIX = b"gAAAAA"  # every Fernet token starts like this

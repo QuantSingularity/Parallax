@@ -16,6 +16,8 @@ import time
 from typing import Any, Optional
 
 from aiokafka import AIOKafkaProducer
+from prometheus_client import Counter
+
 from common.runtime import ThrottledLogger
 from normalize.src.models import (
     AssetClass,
@@ -23,7 +25,6 @@ from normalize.src.models import (
     NormalizedBar,
     NormalizedTick,
 )
-from prometheus_client import Counter
 
 logger = logging.getLogger("datasync.kafka-producer")
 _log = ThrottledLogger(logger)

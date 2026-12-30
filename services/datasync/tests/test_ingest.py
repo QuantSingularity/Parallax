@@ -10,6 +10,7 @@ from typing import List
 from unittest.mock import patch
 
 import pytest
+
 from normalize.src.models import AssetClass, NormalizedBar, NormalizedTick
 
 # --- Mock feed tests ---

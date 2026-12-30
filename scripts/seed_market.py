@@ -18,9 +18,9 @@ SERVICE = os.getenv("DATASYNC_HOME") or str(
     Path(__file__).resolve().parents[1] / "services" / "datasync"
 )
 sys.path.insert(0, SERVICE)
-from normalize.src.models import (
+from normalize.src.models import (  # noqa: E402
     AssetClass,
-    DataSource,  # noqa: E402
+    DataSource,
     NormalizedBar,
     Timeframe,
 )

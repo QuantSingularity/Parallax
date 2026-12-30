@@ -3,11 +3,12 @@ import hashlib
 import json
 import logging
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from cortex_common.db import get_db
 from cortex_common.models import PredictionLog
 from cortex_common.security import Role, requires
+from cortex_common.types import Name, Version
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -15,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .. import cache, repository
 from ..loader import InvalidInput, ModelLoadError, ProbaUnsupported
 from ..metrics import INFERENCE_LATENCY, PREDICTIONS_TOTAL
+from .deployments import fetch_version
 
 logger = logging.getLogger("cortex.serving.inference")
 router = APIRouter()
@@ -32,6 +34,17 @@ class PredictResponse(BaseModel):
     version: str
     predictions: List[Any]
     latency_ms: float
+    is_mock: bool
+    artifact_sha256: Optional[str] = None
+
+
+class ScoreResponse(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())
+
+    model_name: str
+    version: str
+    artifact_sha256: Optional[str]
+    predictions: List[Any]
     is_mock: bool
 
 
@@ -57,17 +70,8 @@ async def predict(
     status = "error"
     start = time.perf_counter()
     try:
-        predictions = await asyncio.to_thread(
-            model.predict, body.features, body.return_proba
-        )
+        predictions = await _run(model, model_name, body)
         status = "success"
-    except ProbaUnsupported as exc:
-        raise HTTPException(400, str(exc)) from exc
-    except (InvalidInput, ValueError, TypeError, OverflowError) as exc:
-        raise HTTPException(422, f"Invalid input: {exc}") from exc
-    except Exception as exc:
-        logger.exception("Inference failed for %s", model_name)
-        raise HTTPException(500, "Inference failed") from exc
     finally:
         elapsed = time.perf_counter() - start
         PREDICTIONS_TOTAL.labels(model_name, version, status).inc()
@@ -79,6 +83,40 @@ async def predict(
         version=version,
         predictions=predictions,
         latency_ms=round(elapsed * 1000, 2),
+        is_mock=model.is_mock,
+        artifact_sha256=deployment.artifact_sha256,
+    )
+
+
+async def _run(model, model_name: str, body: PredictRequest) -> list:
+    try:
+        return await asyncio.to_thread(model.predict, body.features, body.return_proba)
+    except ProbaUnsupported as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except (InvalidInput, ValueError, TypeError, OverflowError) as exc:
+        raise HTTPException(422, f"Invalid input: {exc}") from exc
+    except Exception as exc:
+        logger.exception("Inference failed for %s", model_name)
+        raise HTTPException(500, "Inference failed") from exc
+
+
+@router.post("/{model_name}/versions/{version}/score", response_model=ScoreResponse)
+@requires(Role.WRITE)
+async def score(model_name: Name, version: Version, body: PredictRequest):
+    """
+    Run one registered version, deployed or not. For replaying past decisions and
+    trying new versions: nothing is logged or counted as live traffic.
+    """
+    info = await fetch_version(model_name, version)
+    try:
+        model = await cache.get_version(model_name, version, info)
+    except ModelLoadError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return ScoreResponse(
+        model_name=model_name,
+        version=version,
+        artifact_sha256=info.get("artifact_sha256"),
+        predictions=await _run(model, model_name, body),
         is_mock=model.is_mock,
     )
 

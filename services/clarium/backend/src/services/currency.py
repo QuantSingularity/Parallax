@@ -73,12 +73,22 @@ def _table() -> Dict[str, float]:
     return _Feed.rates
 
 
-def convert(amount: float, source: str, target: str) -> Optional[float]:
-    """Return the amount in the target currency, or None if no current rate."""
+def rate_table() -> Dict[str, float]:
+    """USD per unit for every currency with a current rate."""
+    return {"USD": 1.0, **_table()}
+
+
+def convert_with(
+    rates: Dict[str, float], amount: float, source: str, target: str
+) -> Optional[float]:
     source, target = source.upper(), target.upper()
     if source == target:
         return amount
-    rates = {"USD": 1.0, **_table()}
     if source not in rates or target not in rates:
         return None
     return amount * rates[source] / rates[target]
+
+
+def convert(amount: float, source: str, target: str) -> Optional[float]:
+    """Return the amount in the target currency, or None if no current rate."""
+    return convert_with(rate_table(), amount, source, target)

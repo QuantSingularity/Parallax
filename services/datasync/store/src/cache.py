@@ -14,8 +14,9 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
 import redis.asyncio as aioredis
-from common.runtime import ThrottledLogger
 from redis.exceptions import RedisError
+
+from common.runtime import ThrottledLogger
 
 logger = logging.getLogger("datasync.cache")
 _log = ThrottledLogger(logger)

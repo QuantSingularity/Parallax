@@ -4,9 +4,10 @@ import sqlite3
 from contextlib import closing
 
 import httpx
-from conftest import ADMIN, CALLER
 from parallax_decision.crypto import digest, verify
 from parallax_decision.outcome import decide
+
+from conftest import ADMIN, CALLER
 
 
 def test_each_outcome(pay):

@@ -12,8 +12,9 @@ from decimal import Decimal
 
 import pytest
 import pytest_asyncio
-from api.src.main import app
 from httpx import ASGITransport, AsyncClient
+
+from api.src.main import app
 from ingest.src import main as ingest
 from ingest.src.mock_feed import _make_tick
 from normalize.src.models import AssetClass, NormalizedAltData, NormalizedBar

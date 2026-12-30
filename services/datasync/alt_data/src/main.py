@@ -15,11 +15,12 @@ from datetime import datetime, timezone
 from typing import Awaitable, Callable, List
 
 import httpx
+from prometheus_client import Counter, start_http_server
+
 from common.config import env_bool, env_list, env_secret
 from common.runtime import configure_logging, install_signal_handlers, sleep_or_stop
 from kafka_producer.src.producer import flush_and_stop, publish_alt_data
 from normalize.src.models import AltDataType, NormalizedAltData
-from prometheus_client import Counter, start_http_server
 from store.src.timescale import close_pool, write_alt_data
 
 logger = logging.getLogger("datasync.alt-data")
@@ -50,27 +51,23 @@ ERRORS = Counter("datasync_alt_errors_total", "Failed writes", ["sink"])
 
 # Inflections are listed explicitly: crude suffix stripping would also match
 # unrelated words.
-POSITIVE_WORDS = frozenset(
-    """
+POSITIVE_WORDS = frozenset("""
     surge surges surged surging  gain gains gained gaining
     rise rises rose risen rising  soar soars soared soaring
     rally rallies rallied rallying  beat beats beating
     profit profits profitable  growth grow grows grew growing
     bullish  upgrade upgrades upgraded  record records
     strong stronger strongest  positive
-""".split()
-)
+""".split())
 
-NEGATIVE_WORDS = frozenset(
-    """
+NEGATIVE_WORDS = frozenset("""
     fall falls fell fallen falling  drop drops dropped dropping
     plunge plunges plunged plunging  crash crashes crashed crashing
     loss losses lose loses lost  miss misses missed
     weak weaker weakest weakness  bearish  downgrade downgrades downgraded
     cut cuts cutting  decline declines declined declining
     negative  risk risks
-""".split()
-)
+""".split())
 
 
 def _simple_sentiment(text: str) -> float:

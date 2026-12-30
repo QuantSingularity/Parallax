@@ -6,8 +6,9 @@ transaction is flagged when a mandatory rule fires, or when the combined risk
 score reaches AML_HIGH_RISK_SCORE. A blocked country gives status "blocked".
 """
 
+import json
 import logging
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 
@@ -16,7 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import settings
 from ..models import AMLCheck, KYCSubmission
-from .currency import convert
+from .currency import convert_with, rate_table
+from .sanctions import screen_counterparties
 from .screening import screen_names
 
 logger = logging.getLogger("clarium.aml")
@@ -30,6 +32,9 @@ COUNTRY_RISK_SCORES: Dict[str, float] = {
     "JP": 0.04, "CA": 0.05, "AU": 0.05, "CH": 0.06, "SG": 0.06, "NL": 0.05,
 }  # fmt: skip
 DEFAULT_COUNTRY_RISK = 0.35
+
+# Bump when the scoring logic changes: stored evaluations name the logic they used.
+ENGINE_VERSION = "1"
 
 # Structuring: repeated amounts just under the reporting threshold.
 STRUCTURING_BAND = 0.90
@@ -47,6 +52,8 @@ class AMLResult:
     pep_details: Optional[List[Dict]]
     pep_screened: bool
     amount_usd: Optional[float]
+    evaluation: Dict
+    screening_details: Optional[Dict]
 
     @property
     def status(self) -> str:
@@ -56,7 +63,7 @@ class AMLResult:
 
 
 @dataclass(frozen=True)
-class _Facts:
+class Facts:
     """Everything about a transaction that does not depend on the jurisdiction."""
 
     amount: float
@@ -66,17 +73,58 @@ class _Facts:
     history_usd: Tuple[float, ...]
     pep_match: bool
     kyc_status: Optional[str]  # None when KYC is not required
+    manual_hold: bool = False  # counterparty screening wants a person to look
 
 
 @dataclass(frozen=True)
-class _Verdict:
+class Policy:
+    """
+    Every setting and rate that scoring reads. With the rule sets and the facts
+    it fixes the verdict, so a stored evaluation can be repeated exactly.
+    """
+
+    usd_per_unit: Dict[str, float]
+    velocity_window_minutes: int
+    velocity_max_transactions: int
+    amount_threshold_usd: float
+    high_risk_score: float
+    country_risk: Dict[str, float]
+    default_country_risk: float
+
+
+@dataclass(frozen=True)
+class Verdict:
     score: float
     flagged: bool
     blocked: bool
     reasons: List[str]
 
+    @property
+    def status(self) -> str:
+        if self.blocked:
+            return "blocked"
+        return "flagged" if self.flagged else "clear"
 
-def _evaluate(rules: Dict, facts: _Facts) -> _Verdict:
+
+def current_policy(rulesets: Dict[str, Dict], currency: str) -> Policy:
+    table = rate_table()
+    needed = {"USD", currency.upper()}
+    needed |= {str(rules.get("currency", "USD")).upper() for rules in rulesets.values()}
+    return Policy(
+        usd_per_unit={code: table[code] for code in sorted(needed) if code in table},
+        velocity_window_minutes=settings.aml_velocity_window_minutes,
+        velocity_max_transactions=settings.aml_velocity_max_transactions,
+        amount_threshold_usd=settings.aml_amount_threshold,
+        high_risk_score=settings.aml_high_risk_score,
+        country_risk=dict(COUNTRY_RISK_SCORES),
+        default_country_risk=DEFAULT_COUNTRY_RISK,
+    )
+
+
+def _evaluate(rules: Dict, facts: Facts, policy: Policy) -> Verdict:
+    def convert(value: float, source: str, target: str) -> Optional[float]:
+        return convert_with(policy.usd_per_unit, value, source, target)
+
     reasons: List[str] = []
     score = 0.0
     mandatory = False
@@ -97,7 +145,7 @@ def _evaluate(rules: Dict, facts: _Facts) -> _Verdict:
     # Amount rules, evaluated in the jurisdiction's own currency
     reporting = aml_rules.get("ctr_threshold") or limits.get("cash_reporting_threshold")
     if not reporting:
-        reporting = convert(settings.aml_amount_threshold, "USD", local)
+        reporting = convert(policy.amount_threshold_usd, "USD", local)
 
     local_amount = convert(amount, currency, local)
     if local_amount is None or reporting is None:
@@ -112,10 +160,10 @@ def _evaluate(rules: Dict, facts: _Facts) -> _Verdict:
 
     if (
         facts.recent_count is not None
-        and facts.recent_count >= settings.aml_velocity_max_transactions
+        and facts.recent_count >= policy.velocity_max_transactions
     ):
         hit(0.35, f"Velocity: {facts.recent_count + 1} transactions in "
-                  f"{settings.aml_velocity_window_minutes} minutes")  # fmt: skip
+                  f"{policy.velocity_window_minutes} minutes")  # fmt: skip
 
     if (
         facts.recent_count is not None
@@ -146,8 +194,8 @@ def _evaluate(rules: Dict, facts: _Facts) -> _Verdict:
         for key in ("blocked_countries", "high_risk_countries", "enhanced_monitoring")
     }
     geo_risk = max(
-        (COUNTRY_RISK_SCORES.get(c, DEFAULT_COUNTRY_RISK) for c in countries),
-        default=DEFAULT_COUNTRY_RISK,
+        (policy.country_risk.get(c, policy.default_country_risk) for c in countries),
+        default=policy.default_country_risk,
     )
     if listed["blocked_countries"]:
         blocked = True
@@ -167,6 +215,10 @@ def _evaluate(rules: Dict, facts: _Facts) -> _Verdict:
     if facts.pep_match:
         hit(0.50, "PEP match")
 
+    # Deliberately vague: the calling service must not learn what matched.
+    if facts.manual_hold:
+        hit(0.50, "Held for manual compliance review")
+
     if facts.kyc_status == "rejected":
         blocked = True
         hit(1.0, "Customer failed KYC")
@@ -174,8 +226,26 @@ def _evaluate(rules: Dict, facts: _Facts) -> _Verdict:
         hit(0.40, f"Customer is not KYC verified ({facts.kyc_status})")
 
     score = min(round(score, 4), 1.0)
-    flagged = mandatory or score >= settings.aml_high_risk_score
-    return _Verdict(score, flagged, blocked, reasons if flagged else [])
+    flagged = mandatory or score >= policy.high_risk_score
+    return Verdict(score, flagged, blocked, reasons if flagged else [])
+
+
+def evaluate(rulesets: Dict[str, Dict], facts: Facts, policy: Policy) -> Verdict:
+    """Every jurisdiction is evaluated and the strictest outcome wins. Pure."""
+    verdicts = {
+        code: _evaluate(rules, facts, policy) for code, rules in rulesets.items()
+    }
+    label = len(verdicts) > 1
+    return Verdict(
+        score=max(v.score for v in verdicts.values()),
+        flagged=any(v.flagged for v in verdicts.values()),
+        blocked=any(v.blocked for v in verdicts.values()),
+        reasons=[
+            f"[{code}] {reason}" if label else reason
+            for code, verdict in verdicts.items()
+            for reason in verdict.reasons
+        ],
+    )
 
 
 async def run_aml_check(
@@ -191,21 +261,26 @@ async def run_aml_check(
     sender_name: Optional[str] = None,
     counterparty_name: Optional[str] = None,
     kyc_status: Optional[str] = None,
+    occurred_at: Optional[datetime] = None,
 ) -> AMLResult:
-    now = datetime.now(timezone.utc)
+    when = occurred_at or datetime.now(timezone.utc)
+    event_time = func.coalesce(AMLCheck.occurred_at, AMLCheck.checked_at)
     recent_count: Optional[int] = None
     history: Tuple[float, ...] = ()
     if user_id:
-        velocity_start = now - timedelta(minutes=settings.aml_velocity_window_minutes)
+        velocity_start = when - timedelta(minutes=settings.aml_velocity_window_minutes)
         recent_count = await db.scalar(
             select(func.count(AMLCheck.id)).where(
-                AMLCheck.user_id == user_id, AMLCheck.checked_at >= velocity_start
+                AMLCheck.user_id == user_id,
+                event_time >= velocity_start,
+                event_time <= when,
             )
         )
         rows = await db.execute(
             select(AMLCheck.amount_usd).where(
                 AMLCheck.user_id == user_id,
-                AMLCheck.checked_at >= now - AGGREGATION_WINDOW,
+                event_time >= when - AGGREGATION_WINDOW,
+                event_time <= when,
                 AMLCheck.amount_usd.is_not(None),
             )
         )
@@ -227,7 +302,8 @@ async def run_aml_check(
     pep_screened = any(n and n.strip() for n in names)
     matches = await screen_names(db, names) if pep_screened else []
 
-    facts = _Facts(
+    screening = await screen_counterparties([sender_name, counterparty_name])
+    facts = Facts(
         amount=amount,
         currency=currency,
         countries=tuple(c.upper() for c in (source_country, destination_country) if c),
@@ -235,28 +311,28 @@ async def run_aml_check(
         history_usd=history,
         pep_match=bool(matches),
         kyc_status=kyc_status,
+        manual_hold=bool(screening and screening["status"] != "clear"),
     )
-    verdicts = {code: _evaluate(rules, facts) for code, rules in rulesets.items()}
+    policy = current_policy(rulesets, currency)
+    verdict = evaluate(rulesets, facts, policy)
+    if verdict.flagged:
+        logger.info("AML flagged txn=%s score=%s", transaction_id, verdict.score)
 
-    label = len(verdicts) > 1
-    reasons = [
-        f"[{code}] {reason}" if label else reason
-        for code, verdict in verdicts.items()
-        for reason in verdict.reasons
-    ]
-    score = max(v.score for v in verdicts.values())
-    flagged = any(v.flagged for v in verdicts.values())
-    if flagged:
-        logger.info("AML flagged txn=%s score=%s", transaction_id, score)
-
-    amount_usd = convert(amount, currency, "USD")
+    amount_usd = convert_with(policy.usd_per_unit, amount, currency, "USD")
     return AMLResult(
-        risk_score=score,
-        flagged=flagged,
-        blocked=any(v.blocked for v in verdicts.values()),
-        flag_reasons=reasons,
+        risk_score=verdict.score,
+        flagged=verdict.flagged,
+        blocked=verdict.blocked,
+        flag_reasons=verdict.reasons,
         pep_match=bool(matches),
         pep_details=matches or None,
         pep_screened=pep_screened,
         amount_usd=None if amount_usd is None else round(amount_usd, 4),
+        screening_details=screening,
+        evaluation={
+            "engine": ENGINE_VERSION,
+            "rulesets": json.loads(json.dumps(rulesets, default=str)),
+            "facts": asdict(facts),
+            "policy": asdict(policy),
+        },
     )

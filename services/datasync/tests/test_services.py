@@ -6,6 +6,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
+
 from ingest.src import main as ingest
 from ingest.src.mock_feed import _make_tick, mock_daily_bars
 from kafka_producer.src import producer as kafka

@@ -41,7 +41,12 @@ from ..services.kyc_service import (
 )
 from ..services.ocr import OCRUnavailable, UnreadableDocument, run_ocr
 from ..services.rule_engine import get_rule_engine
-from ..services.sanctions import CLEAR, POSSIBLE_MATCH, audit_summary, screen_applicant
+from ..services.sanctions import (
+    CLEAR,
+    POSSIBLE_MATCH,
+    audit_summary,
+    screen_applicant,
+)
 from ..services.screening import screen_names
 from ..services.webhook_service import queue_event
 from .dependencies import client_ip, resolve_jurisdictions

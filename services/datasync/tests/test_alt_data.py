@@ -2,6 +2,7 @@
 
 import httpx
 import pytest
+
 from normalize.src.models import AltDataType, NormalizedAltData
 
 

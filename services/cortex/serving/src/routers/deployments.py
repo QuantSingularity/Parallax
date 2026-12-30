@@ -42,7 +42,7 @@ class DeployResponse(BaseModel):
     deployed_at: datetime
 
 
-async def _fetch_version(model_name: str, version: str) -> dict:
+async def fetch_version(model_name: str, version: str) -> dict:
     registry = os.getenv("MODEL_REGISTRY_URL", "http://model-registry:8002")
     try:
         async with httpx.AsyncClient(timeout=10, headers=service_headers()) as client:
@@ -61,7 +61,7 @@ async def _fetch_version(model_name: str, version: str) -> dict:
 @router.post("/", response_model=DeployResponse, status_code=201)
 async def deploy_model(body: DeployRequest, db: AsyncSession = Depends(get_db)):
     """Load the version first, and switch traffic only if that succeeds."""
-    info = await _fetch_version(body.model_name, body.version)
+    info = await fetch_version(body.model_name, body.version)
     try:
         model = await asyncio.to_thread(
             load_model,
