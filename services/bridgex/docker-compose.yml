@@ -1,0 +1,87 @@
+networks:
+  bridgex-net:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: bridgex-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-bridgex}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-bridgex_secret}
+      POSTGRES_DB: ${POSTGRES_DB:-bridgex}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql
+    ports:
+      - "127.0.0.1:5432:5432"
+    networks:
+      - bridgex-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bridgex"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: bridgex-redis
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    ports:
+      - "127.0.0.1:6379:6379"
+    networks:
+      - bridgex-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  server:
+    build:
+      context: ./server
+      dockerfile: Dockerfile
+    container_name: bridgex-server
+    env_file: .env
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:4000:4000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - bridgex-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:4000/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-http://localhost:4000}
+    container_name: bridgex-frontend
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:3000:80"
+    depends_on:
+      server:
+        condition: service_healthy
+    networks:
+      - bridgex-net
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
