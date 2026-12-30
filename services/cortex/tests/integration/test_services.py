@@ -164,17 +164,27 @@ def test_retrain_promote_deploy_predict(client, stack):
     assert first["predictions"] == second["predictions"]
     assert first["predictions"][0][1] > 0.8 and not first["is_mock"]
     assert first["artifact_sha256"] == registered["artifact_sha256"]
-    served = _predictions_served(stack)
-    url = f"{stack.url('serving')}/predict/fraud/versions/{version}/score"
+    # A version that is only ever scored, never served.
+    client.registry.create_version(
+        "fraud",
+        "score-only",
+        registered["artifact_uri"],
+        framework=registered["framework"],
+        feature_names=registered["feature_names"],
+    )
+    url = f"{stack.url('serving')}/predict/fraud/versions/score-only/score"
     body = {"features": [row], "return_proba": True}
     scored = httpx.post(url, json=body, headers={"X-API-Key": WRITE_KEY})
     assert scored.status_code == 200, scored.text
     assert scored.json()["predictions"] == first["predictions"]
     assert scored.json()["artifact_sha256"] == registered["artifact_sha256"]
-    assert _predictions_served(stack) == served  # not counted as live traffic
+    # Not counted as live traffic. Serving runs two workers that each count for
+    # themselves, so two reads cannot be compared: look for the version instead.
+    counted = [line for _ in range(20) for line in _predictions_served(stack)]
+    assert counted and not any("score-only" in line for line in counted)
     denied = httpx.post(url, json=body, headers={"X-API-Key": READ_KEY})
     assert denied.status_code == 403
-    missing = url.replace(f"/{version}/", "/999/")
+    missing = url.replace("/score-only/", "/999/")
     assert (
         httpx.post(missing, json=body, headers={"X-API-Key": WRITE_KEY}).status_code
         == 404
