@@ -77,12 +77,13 @@ async function syncLink(link: Link): Promise<void> {
   if (link.sync_balance_hash !== null) {
     const seen = new Set(link.sync_transaction_ids);
     const added = ids.filter((id) => !seen.has(id));
-    if (added.length > 0) {
+    // Several events when there are many, so that no id is dropped.
+    for (let from = 0; from < added.length; from += MAX_IDS_PER_EVENT) {
       events.push({
         eventType: "transactions.new",
         data: {
           count: added.length,
-          transaction_ids: added.slice(0, MAX_IDS_PER_EVENT),
+          transaction_ids: added.slice(from, from + MAX_IDS_PER_EVENT),
         },
       });
     }

@@ -53,6 +53,42 @@ class Decision(Base):
     sealed_at = Column(DateTime(timezone=True))
 
 
+class BankLink(Base):
+    """The secret BridgeX signs its webhooks with, encrypted."""
+
+    __tablename__ = "bank_link"
+
+    id = Column(Integer, primary_key=True)
+    secret = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class ModelMode(Base):
+    """A history, never updated, of when the model lost or regained its say."""
+
+    __tablename__ = "model_modes"
+
+    id = Column(Integer, primary_key=True)
+    model = Column(String(128), nullable=False, index=True)
+    mode = Column(String(16), nullable=False)
+    reason = Column(Text, nullable=False)
+    last_seq = Column(Integer, nullable=False)  # newest decision at that moment
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class DriftBaseline(Base):
+    """Which model version has a baseline stored in Cortex."""
+
+    __tablename__ = "drift_baselines"
+
+    id = Column(Integer, primary_key=True)
+    model = Column(String(128), nullable=False, index=True)
+    version = Column(String(64), nullable=False)
+    last_seq = Column(Integer, nullable=False)  # checks look only past this
+    samples = Column(Integer, nullable=False)
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
 def open_database(url: str):
     engine = create_async_engine(url)
     return engine, async_sessionmaker(engine, expire_on_commit=False)

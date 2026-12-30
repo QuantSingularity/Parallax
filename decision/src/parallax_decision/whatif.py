@@ -9,12 +9,13 @@ window, the watch lists) cannot be simulated here.
 
 import copy
 from collections import Counter
-from typing import Annotated, Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .database import Decision
-from .outcome import decide
+from .outcome import LIVE, decide
+from .patterns import find
 from .replay import load, model_scores
 from .service import Parallax
 
@@ -68,12 +69,24 @@ class ThresholdPatch(_Strict):
     block_score: Share = 0
 
 
+class PatternPatch(_Strict):
+    minimum_usd: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 0
+    volatile_market: Share = 0
+    pass_through_share: Annotated[float, Field(ge=0, allow_inf_nan=False)] = 0
+    repeat_count: Annotated[int, Field(ge=1)] = 1
+
+
 class Changes(_Strict):
     """Only the settings named are changed."""
 
     rules: Dict[str, RulePatch] = {}  # by jurisdiction code, or "*" for all
     policy: PolicyPatch = PolicyPatch()
     thresholds: ThresholdPatch = ThresholdPatch()
+    patterns: PatternPatch = PatternPatch()
+    # "shadow" shows what rules and patterns alone would have decided.
+    model_mode: Optional[Literal["live", "shadow"]] = None
+    # false shows what the decisions owe to market data.
+    use_market: Optional[bool] = None
     model_version: Optional[
         Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]{1,64}$")]
     ] = None
@@ -109,7 +122,7 @@ async def what_if(
     requested: Changes,
 ) -> Dict[str, Any]:
     changes = requested.patch()
-    if not any(changes.values()):
+    if all(value in (None, {}) for value in changes.values()):
         raise BadChange("Name at least one change")
     records, damaged, erased = await load(parallax, rows)
     codes = {c for _, r in records for c in r["rules"]["evaluation"]["rulesets"]}
@@ -124,24 +137,48 @@ async def what_if(
         [altered(r["rules"]["evaluation"], changes) for _, r in records]
     )
     version: Optional[str] = changes.get("model_version")
+    use_market = changes.get("use_market") is not False
+    features = {
+        row.decision_id: {
+            **r["model"]["features"],
+            **({} if use_market else {"market_volatility": 0.0}),
+        }
+        for row, r in records
+    }
     rescored: Dict[str, Dict[str, Any]] = {}
-    if version:
+    if version or not use_market:
         rescored = await model_scores(
             parallax,
             [
-                (row.decision_id, r["model"]["name"], version, r["model"]["features"])
+                (row.decision_id, r["model"]["name"], v, features[row.decision_id])
                 for row, r in records
+                if (v := version or r["model"]["version"])
             ],
         )
         failures = [v["error"] for v in rescored.values() if "error" in v]
         if failures:
-            raise BadChange(f"Cannot score with version {version}: {failures[0]}")
+            raise BadChange(f"Cannot score: {failures[0]}")
 
     changed, moves = [], Counter()
     for (row, record), verdict in zip(records, verdicts):
         thresholds = {**record["thresholds"], **(changes.get("thresholds") or {})}
-        score = rescored[row.decision_id]["score"] if version else row.score
-        outcome, reasons = decide(verdict, score, thresholds)
+        score = rescored.get(row.decision_id, {"score": row.score})["score"]
+        patterns = record["patterns"]
+        hits = find(
+            features[row.decision_id],
+            record["rules"]["evaluation"]["facts"],
+            patterns["context"],
+            record["market"] if use_market else None,
+            {**patterns["settings"], **(changes.get("patterns") or {})},
+        )
+        outcome, reasons = decide(
+            verdict,
+            score,
+            thresholds,
+            hits=hits,
+            mode=changes.get("model_mode") or record["model"].get("mode", LIVE),
+            settled=record["source"] == "bank",
+        )
         if outcome == row.outcome:
             continue
         moves[f"{row.outcome} -> {outcome}"] += 1

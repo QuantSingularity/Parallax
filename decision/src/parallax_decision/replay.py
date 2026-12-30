@@ -12,7 +12,8 @@ from typing import Any, Dict, List, Optional, Tuple
 from .clients import UpstreamError
 from .database import Decision
 from .features import FEATURE_VERSION, build_features
-from .outcome import decide
+from .outcome import LIVE, decide
+from .patterns import PATTERNS_VERSION, find
 from .service import Damaged, Erased, Parallax
 
 SCORE_TOLERANCE = 1e-9
@@ -138,7 +139,31 @@ def _compare(
         elif abs(again["score"] - model["score"]) > SCORE_TOLERANCE:
             problems.append(f"model: score was {model['score']}, now {again['score']}")
 
-    outcome, reasons = decide(stored, model["score"], record["thresholds"])
+    patterns = record["patterns"]
+    if patterns["version"] != PATTERNS_VERSION:
+        problems.append(
+            f"patterns were found by version {patterns['version']}, "
+            f"this code is version {PATTERNS_VERSION}"
+        )
+    else:
+        again_hits = find(
+            model["features"],
+            record["rules"]["evaluation"]["facts"],
+            patterns["context"],
+            record["market"],
+            patterns["settings"],
+        )
+        if again_hits != patterns["hits"]:
+            problems.append("patterns: the recorded inputs give different hits")
+
+    outcome, reasons = decide(
+        stored,
+        model["score"],
+        record["thresholds"],
+        hits=patterns["hits"],
+        mode=model.get("mode", LIVE),
+        settled=record["source"] == "bank",
+    )
     if outcome != record["outcome"]["outcome"] or outcome != row.outcome:
         problems.append(f"outcome: recorded {row.outcome}, computed {outcome}")
     elif reasons != record["outcome"]["reasons"]:

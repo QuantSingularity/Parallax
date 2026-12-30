@@ -89,3 +89,14 @@ export const adminListQuery = z.object({
   limit: limit(100),
   app_id: z.guid().optional(),
 });
+
+export const sandboxTransactionBody = z.object({
+  institution_id: institutionId,
+  /** Positive leaves the account, negative comes in. */
+  amount: z
+    .number()
+    .min(-1e9)
+    .max(1e9)
+    .refine((value) => Math.abs(value) >= 0.01, "Must not be zero"),
+  merchant_name: z.string().trim().min(1).max(100),
+});

@@ -19,6 +19,20 @@ class UpstreamError(Exception):
         self.status = status  # None when the service could not be reached
 
 
+class WrongVersion(UpstreamError):
+    """The service answered without something only Parallax's copy sends."""
+
+    def __init__(self, service: str, missing: str):
+        detail = f"the reply has no '{missing}'. Run the copy under services/"
+        super().__init__(service, detail)
+
+
+def _require(service: str, reply: Any, field: str) -> Any:
+    if not isinstance(reply, dict) or field not in reply:
+        raise WrongVersion(service, field)
+    return reply
+
+
 class _Client:
     name = "service"
 
@@ -56,7 +70,8 @@ class Clarium(_Client):
     async def check(self, payment: Dict[str, Any]) -> Dict[str, Any]:
         body = {k: v for k, v in payment.items() if v is not None}
         body["user_id"] = body.pop("customer_id")
-        return await self.request("POST", "/aml/check", json=body)
+        reply = await self.request("POST", "/aml/check", json=body)
+        return _require(self.name, reply, "evaluation")
 
     async def evaluate(self, cases: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         verdicts: List[Dict[str, Any]] = []
@@ -86,7 +101,8 @@ class Cortex(_Client):
     async def predict(self, model: str, features: Dict[str, float]) -> Dict[str, Any]:
         """Live traffic: logged by Cortex and watched for drift."""
         body = {"features": [features], "return_proba": True}
-        return await self.request("POST", f"/predict/{quote(model)}", json=body)
+        reply = await self.request("POST", f"/predict/{quote(model)}", json=body)
+        return _require(self.name, reply, "artifact_sha256")
 
     async def score(
         self, model: str, version: str, rows: List[Dict[str, float]]
@@ -121,3 +137,67 @@ class DataSync(_Client):
         except UpstreamError:
             return None
         return {"symbol": symbol, "closes": [float(b["close"]) for b in reply["bars"]]}
+
+
+class Drift(_Client):
+    """Cortex drift detection. Storing a baseline needs Cortex's admin key."""
+
+    name = "cortex-drift"
+
+    async def reference(
+        self, model: str, version: str, feature: str, samples: List[float]
+    ) -> None:
+        body = {
+            "model_name": model,
+            "version": version,
+            "feature_name": feature,
+            "samples": samples,
+        }
+        await self.request("POST", "/reference/", json=body)
+
+    async def psi(
+        self, model: str, version: str, feature: str, samples: List[float]
+    ) -> float:
+        body = {
+            "model_name": model,
+            "version": version,
+            "feature_name": feature,
+            "current_samples": samples,
+        }
+        reports = await self.request("POST", "/drift/check", json=body)
+        return next(float(r["statistic"]) for r in reports if r["test_type"] == "psi")
+
+
+class BridgeX(_Client):
+    name = "bridgex"
+
+    def __init__(
+        self, base_url: str, client_id: str, client_secret: str, transport=None
+    ):
+        super().__init__(base_url, "", transport)
+        self.credentials = {"client_id": client_id, "client_secret": client_secret}
+        self.http.headers.update(
+            {"X-Client-Id": client_id, "X-Client-Secret": client_secret}
+        )
+
+    async def register_webhook(self, url: str) -> str:
+        reply = await self.request("POST", "/v1/webhooks", json={"url": url})
+        return reply["webhook_secret"]
+
+    async def link(self, institution_id: str) -> None:
+        body = {**self.credentials, "institution_id": institution_id}
+        await self.request("POST", "/v1/link/create", json=body)
+
+    async def transactions(self, institution_id: str, since: str) -> List[Dict]:
+        found: List[Dict] = []
+        while True:
+            params = {
+                "institution_id": institution_id,
+                "start_date": since,
+                "count": 500,
+                "offset": len(found),
+            }
+            reply = await self.request("GET", "/v1/transactions", params=params)
+            found += reply["transactions"]
+            if not reply["transactions"] or len(found) >= reply["total"]:
+                return found

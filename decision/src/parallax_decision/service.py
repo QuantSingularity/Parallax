@@ -15,13 +15,15 @@ from .clients import Clarium, Cortex, DataSync, UpstreamError
 from .config import Settings
 from .crypto import Keys, canonical, digest, verify
 from .database import CustomerKey, Decision, utcnow
+from .drift import current_mode
 from .features import FEATURE_VERSION, build_features
 from .outcome import decide
+from .patterns import DEFAULTS, PATTERNS_VERSION, find
 from .telemetry import current_trace_id
 
 logger = logging.getLogger("parallax")
 
-RECORD_SCHEMA = 1
+RECORD_SCHEMA = 2
 
 
 class Conflict(Exception):
@@ -84,8 +86,14 @@ class Parallax:
         until: Optional[datetime] = None,
         outcome: Optional[str] = None,
         limit: int = 1000,
+        customer_id: Optional[str] = None,
+        newest_first: bool = False,
     ) -> List[Decision]:
-        query = select(Decision).order_by(Decision.seq).limit(limit)
+        order = Decision.seq.desc() if newest_first else Decision.seq
+        query = select(Decision).order_by(order).limit(limit)
+        if customer_id:
+            ref = self.keys.reference(customer_id)
+            query = query.where(Decision.customer_ref == ref)
         if since:
             query = query.where(Decision.created_at >= _utc(since))
         if until:
@@ -133,8 +141,17 @@ class Parallax:
 
     # ------------------------------------------------------------- decide
 
-    async def decide(self, payment: Dict[str, Any]) -> Dict[str, Any]:
-        """Retrying a payment returns the first decision. It is never re-decided."""
+    async def decide(
+        self,
+        payment: Dict[str, Any],
+        source: str = "api",
+        context: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Retrying a payment returns the first decision. It is never re-decided.
+
+        A payment from the bank feed has already happened, so it is not blocked.
+        """
         request_ref = self.keys.reference(canonical(payment).decode())
         earlier = await self.find(transaction_id=payment["transaction_id"])
         if earlier:
@@ -168,20 +185,38 @@ class Parallax:
         model = await self._score(features)
         timings["model"] = _since(started)
 
+        context = context or {}
+        hits = find(features, evaluation["facts"], context, market, DEFAULTS)
+        model["mode"] = await current_mode(self.sessions, self.settings.model_name)
+
         thresholds = {
             "review_score": self.settings.review_score,
             "block_score": self.settings.block_score,
         }
-        outcome, reasons = decide(verdict, model.get("score"), thresholds)
+        outcome, reasons = decide(
+            verdict,
+            model.get("score"),
+            thresholds,
+            hits=hits,
+            mode=model["mode"],
+            settled=source == "bank",
+        )
         decision_id = f"dec_{uuid.uuid4().hex}"
         record = {
             "schema": RECORD_SCHEMA,
             "decision_id": decision_id,
             "created_at": now.isoformat(),
             "decided_at": at.isoformat(),
+            "source": source,
             "payment": payment,
             "rules": {"evaluation": evaluation, "verdict": verdict},
             "market": market,
+            "patterns": {
+                "version": PATTERNS_VERSION,
+                "settings": DEFAULTS,
+                "context": context,
+                "hits": hits,
+            },
             "model": model,
             "thresholds": thresholds,
             "outcome": {"outcome": outcome, "reasons": reasons},

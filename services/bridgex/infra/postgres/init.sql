@@ -96,3 +96,18 @@ CREATE TABLE IF NOT EXISTS audit_log (
 );
 
 CREATE INDEX IF NOT EXISTS idx_audit_app ON audit_log(app_id, created_at DESC);
+
+-- Transactions entered by hand into sandbox links
+CREATE TABLE IF NOT EXISTS sandbox_transactions (
+    id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    app_id         UUID NOT NULL REFERENCES apps(id) ON DELETE CASCADE,
+    institution_id TEXT NOT NULL,
+    account_id     TEXT NOT NULL,
+    amount         NUMERIC(14, 2) NOT NULL CHECK (amount <> 0),
+    currency       TEXT NOT NULL,
+    merchant_name  TEXT NOT NULL,
+    date           DATE NOT NULL DEFAULT (NOW() AT TIME ZONE 'UTC')::date,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_sandbox_transactions_app ON sandbox_transactions(app_id);

@@ -1,18 +1,23 @@
 """
 A month of made up payments, decided, replayed and re-run under a changed rule.
+Then a test bank transfer, a signed receipt, and inputs drifting away.
 
-Exits non zero if any decision fails to replay, or if the what-if result is not
-exactly the set of decisions the changed rule should affect.
+Exits non zero if any step does not turn out as it should.
 """
 
 import argparse
 import os
 import random
 import sys
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import httpx
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "decision" / "src"))
+from parallax_decision.receipts import check as check_receipt  # noqa: E402
 
 NEW_THRESHOLD = 5000
 
@@ -31,7 +36,8 @@ def payments(count: int, seed: int) -> list:
         )[0]
         payment = {
             "transaction_id": f"demo-{run}-{number:04d}",
-            "customer_id": f"customer-{rng.randrange(20):02d}",
+            # New customers each run, so earlier runs do not add to their totals.
+            "customer_id": f"customer-{run}-{rng.randrange(20):02d}",
             "amount": round(rng.uniform(5, 900), 2),
             "currency": "USD",
             "source_country": "US",
@@ -60,6 +66,76 @@ def ask(client: httpx.Client, method: str, path: str, key: str, **kwargs):
     return response.json()
 
 
+def bank_transfer(client: httpx.Client, admin: str) -> dict:
+    """Money comes into a sandbox account and leaves for an exchange."""
+    ask(client, "POST", "/v1/bank/connect", admin, json={"institution_id": "chase"})
+    feed = httpx.Client(
+        base_url=os.environ["BRIDGEX_URL"],
+        headers={
+            "X-Client-Id": os.environ["BRIDGEX_CLIENT_ID"],
+            "X-Client-Secret": os.environ["BRIDGEX_CLIENT_SECRET"],
+        },
+        timeout=30,
+    )
+    with feed:
+        for amount, merchant in ((-5000, "Acme Payroll"), (4000, "Coinbase")):
+            body = {
+                "institution_id": "chase",
+                "amount": amount,
+                "merchant_name": merchant,
+            }
+            for _ in range(60):
+                response = feed.post("/v1/sandbox/transactions", json=body)
+                if response.status_code != 409:  # waiting for the first sync
+                    break
+                time.sleep(1)
+            if response.status_code != 201:
+                sys.exit(f"BridgeX: {response.status_code} {response.text[:200]}")
+    wanted = "bank:" + response.json()["transaction"]["id"]
+    for _ in range(90):
+        rows = ask(client, "GET", "/v1/decisions?newest_first=true&limit=200", admin)
+        for row in rows:
+            if row["transaction_id"] == wanted:
+                return row
+        time.sleep(1)
+    sys.exit("The bank transfer never arrived")
+
+
+def proof(client: httpx.Client, admin: str, decision_id: str) -> None:
+    path = f"/v1/decisions/{decision_id}/receipt?include_record=true"
+    document = ask(client, "GET", path, admin)
+    public_key = client.get("/v1/public-key").json()["public_key"]
+    if check_receipt(document, public_key):
+        sys.exit("A genuine receipt did not verify")
+    document["receipt"]["outcome"] = "approve"
+    if not check_receipt(document, public_key):
+        sys.exit("An edited receipt verified")
+    print("The signed receipt verifies, and an edited copy of it does not")
+
+
+def drift(client: httpx.Client, key: str, admin: str) -> None:
+    def send(batch: list) -> None:
+        for payment in batch:
+            ask(client, "POST", "/v1/decisions", key, json=payment)
+
+    ask(client, "POST", "/v1/drift/baseline", admin)
+    send(payments(200, 11))
+    result = ask(client, "POST", "/v1/drift/check", admin)
+    if result["mode"] != "live":
+        sys.exit(f"Ordinary traffic was taken for drift: {result}")
+    unusual = payments(100, 13)
+    for payment in unusual:
+        payment["amount"] = round(payment["amount"] * 20, 2)
+    send(unusual)
+    result = ask(client, "POST", "/v1/drift/check", admin)
+    if result["mode"] != "shadow":
+        sys.exit(f"Injected drift went unnoticed: {result}")
+    print(
+        f"Payments 20 times larger moved the model to shadow mode "
+        f"(PSI {result['psi']['amount_usd']:.2f} on amount)"
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--count", type=int, default=200)
@@ -71,6 +147,8 @@ def main() -> None:
     url = os.getenv("PARALLAX_URL", "http://127.0.0.1:8100")
 
     with httpx.Client(base_url=url, timeout=600) as client:
+        # An earlier run that was interrupted may have left the model in shadow.
+        ask(client, "POST", "/v1/drift/resume", admin)
         started = datetime.now(timezone.utc).isoformat()
         sent = payments(args.count, args.seed)
         replies = [
@@ -142,6 +220,35 @@ def main() -> None:
                 f"Model version {args.model_version} would change "
                 f"{len(result['changed'])} decisions: {result['moves']}"
             )
+
+        for label, change in (
+            ("Rules and patterns alone", {"model_mode": "shadow"}),
+            ("Without market data", {"use_market": False}),
+        ):
+            body = {**selection, "changes": change}
+            result = ask(client, "POST", "/v1/whatif", admin, json=body)
+            print(f"{label}: {len(result['changed'])} of {result['evaluated']} differ")
+
+        row = bank_transfer(client, admin)
+        record = ask(client, "GET", f"/v1/decisions/{row['decision_id']}", admin)[
+            "record"
+        ]
+        codes = [hit["code"] for hit in record["patterns"]["hits"]]
+        if row["outcome"] != "review" or "pass_through_to_exchange" not in codes:
+            sys.exit(f"The transfer was not flagged: {row['outcome']} {codes}")
+        if not record["market"] or not record["market"]["closes"]:
+            sys.exit("The transfer was flagged without market context")
+        print("A bank transfer to an exchange was flagged, with market context:")
+        for reason in record["outcome"]["reasons"]:
+            print(f"  - {reason}")
+        proof(client, admin, row["decision_id"])
+
+        drift(client, key, admin)
+        result = ask(client, "POST", "/v1/replay", admin, json=selection)
+        if result["mismatches"] or result["truncated"]:
+            sys.exit(f"Replay failed: {result['mismatches'][:3]}")
+        print(f"All {result['checked']} decisions of this run still replay")
+        ask(client, "POST", "/v1/drift/resume", admin)
 
 
 if __name__ == "__main__":

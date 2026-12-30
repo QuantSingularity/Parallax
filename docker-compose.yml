@@ -1,4 +1,5 @@
-# Parallax: the smallest stack that decides, records, replays and re-runs.
+# Parallax: decides, records, replays, re-runs, reads a bank feed and watches
+# for drift.
 #
 # Only Parallax publishes a port (127.0.0.1:8100). The other services are reached
 # inside this network, so nothing clashes. Each service keeps its own compose
@@ -40,6 +41,8 @@ services:
       - ./infra/postgres/init-databases.sh:/docker-entrypoint-initdb.d/20-parallax.sh:ro
       - ./services/clarium/infra/postgres/init.sql:/schemas/clarium.sql:ro
       - ./services/datasync/infra/timescaledb/init.sql:/schemas/datasync.sql:ro
+      - ./services/bridgex/infra/postgres/init.sql:/schemas/bridgex.sql:ro
+      - ./services/bridgex/infra/postgres/seed.sql:/schemas/bridgex-seed.sql:ro
     healthcheck:
       <<: *healthcheck
       # Over TCP, so the temporary server used during init does not count.
@@ -134,6 +137,46 @@ services:
         - -c
         - "import urllib.request; urllib.request.urlopen('http://localhost:8003/ready')"
 
+  drift:
+    <<: *cortex
+    build:
+      context: ./services/cortex
+      dockerfile: drift-detection/Dockerfile
+    image: parallax/cortex-drift:local
+    depends_on:
+      cortex-migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8004/ready')"
+
+  # The bank feed, in sandbox mode: its data is made up.
+  bridgex:
+    build: ./services/bridgex/server
+    image: parallax/bridgex:local
+    environment:
+      DATABASE_URL: postgresql://parallax:${POSTGRES_PASSWORD:?run make env}@postgres:5432/parallax_bridgex
+      REDIS_URL: redis://redis:6379/3
+      ENCRYPTION_KEY: ${BRIDGEX_ENCRYPTION_KEY:?run make env}
+      SANDBOX_MODE: "true"
+      # Parallax receives the webhooks inside this network, over http.
+      ALLOW_PRIVATE_WEBHOOKS: "true"
+      SYNC_INTERVAL_MS: "5000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:4000/health"]
+
   seed-model:
     image: parallax/cortex-serving:local # built by serving
     pull_policy: never
@@ -201,7 +244,19 @@ services:
       CORTEX_API_KEY: ${CORTEX_WRITE_KEY:?run make env}
       DATASYNC_URL: http://datasync:8000
       DATASYNC_API_KEY: ${DATASYNC_API_KEY:?run make env}
+      # The public sandbox app from BridgeX's seed data. Local use only.
+      BRIDGEX_URL: http://bridgex:4000
+      BRIDGEX_CLIENT_ID: sandbox_client_id
+      BRIDGEX_CLIENT_SECRET: sandbox_client_secret
+      CORTEX_DRIFT_URL: http://drift:8004
+      # Cortex needs its admin key to store a drift baseline.
+      CORTEX_DRIFT_KEY: ${CORTEX_ADMIN_KEY:?run make env}
+      PARALLAX_DRIFT_CHECK_SECONDS: ${PARALLAX_DRIFT_CHECK_SECONDS:-300}
     depends_on:
+      bridgex:
+        condition: service_healthy
+      drift:
+        condition: service_healthy
       clarium:
         condition: service_healthy
       datasync:
@@ -221,6 +276,9 @@ services:
       PARALLAX_URL: http://parallax:8100
       PARALLAX_API_KEY: ${PARALLAX_API_KEY:?run make env}
       PARALLAX_ADMIN_KEY: ${PARALLAX_ADMIN_KEY:?run make env}
+      BRIDGEX_URL: http://bridgex:4000
+      BRIDGEX_CLIENT_ID: sandbox_client_id
+      BRIDGEX_CLIENT_SECRET: sandbox_client_secret
     volumes:
       - ./scripts:/parallax/scripts:ro
     healthcheck:

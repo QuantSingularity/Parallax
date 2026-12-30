@@ -11,3 +11,4 @@ coverage/
 .venvs/
 node_modules/
 dist/
+build/

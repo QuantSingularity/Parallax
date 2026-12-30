@@ -502,10 +502,17 @@ jobs:
           .venvs/clarium/bin/pip install -q -r services/clarium/backend/requirements.txt
           .venvs/cortex/bin/pip install -q \
             -r services/cortex/model-registry/requirements.txt \
-            -r services/cortex/serving/requirements.txt ./services/cortex/common
+            -r services/cortex/serving/requirements.txt \
+            -r services/cortex/drift-detection/requirements.txt ./services/cortex/common
           .venvs/datasync/bin/pip install -q -r services/datasync/requirements.txt
           .venvs/parallax/bin/pip install -q ./decision
-      - name: Decide, replay and re-run 200 payments
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+      - name: Build BridgeX
+        working-directory: services/bridgex/server
+        run: npm ci && npm run build
+      - name: Decide, replay, re-run, read the bank feed and drift
         env:
           PG_URL: postgresql://parallax:parallax@localhost:5432
           REDIS_URL: redis://localhost:6379

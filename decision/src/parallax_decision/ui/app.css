@@ -1,0 +1,151 @@
+:root {
+  --bg: #f6f7f9;
+  --card: #ffffff;
+  --text: #16202b;
+  --muted: #5b6876;
+  --line: #d9dee5;
+  --accent: #2b59c3;
+  --approve: #1d7a46;
+  --review: #9a6200;
+  --block: #b3261e;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #10151c;
+    --card: #19212b;
+    --text: #e7ecf2;
+    --muted: #9aa8b7;
+    --line: #2c3845;
+    --accent: #86a8ff;
+    --approve: #67cf92;
+    --review: #e8b45a;
+    --block: #ff8a80;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0 auto;
+  max-width: 72rem;
+  padding: 1rem;
+  background: var(--bg);
+  color: var(--text);
+  font:
+    15px/1.5 system-ui,
+    sans-serif;
+}
+header,
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  align-items: center;
+}
+header {
+  justify-content: space-between;
+}
+h1,
+h2 {
+  margin: 0.4rem 0;
+}
+h2 {
+  font-size: 1.05rem;
+}
+section {
+  min-width: 0;
+  margin-bottom: 1rem;
+  padding: 0.8rem 1rem;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+  gap: 1rem;
+}
+input,
+select,
+textarea,
+button {
+  font: inherit;
+  color: inherit;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.35rem 0.6rem;
+}
+textarea {
+  width: 100%;
+  font-family: ui-monospace, monospace;
+}
+button {
+  cursor: pointer;
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.scroll {
+  overflow: auto;
+  max-height: 28rem;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+th,
+td {
+  text-align: left;
+  padding: 0.3rem 0.5rem;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+th,
+td.approve,
+td.review,
+td.block {
+  white-space: nowrap;
+}
+tbody#rows tr {
+  cursor: pointer;
+}
+tbody#rows tr:hover,
+tbody#rows tr:focus,
+tbody#rows tr[aria-selected="true"] {
+  background: var(--bg);
+}
+.approve {
+  color: var(--approve);
+}
+.review,
+.shadow {
+  color: var(--review);
+}
+.block {
+  color: var(--block);
+}
+.live {
+  color: var(--approve);
+}
+ol#timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+#timeline li {
+  border-left: 2px solid var(--line);
+  padding: 0 0 0.8rem 0.9rem;
+}
+#timeline b {
+  display: block;
+}
+#timeline span,
+#hint,
+#message {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+#timeline span {
+  display: block;
+}

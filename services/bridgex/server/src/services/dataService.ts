@@ -10,6 +10,7 @@ import {
 } from "../adapters/sandbox";
 import { HttpError } from "../errors";
 import { Account, Balance, InstitutionId, Transaction } from "../models/types";
+import { injectedTransactions } from "./sandboxService";
 import { getDecryptedToken, listActiveInstitutions } from "./tokenService";
 
 export interface DataContext {
@@ -99,7 +100,10 @@ export async function getTransactions(
     async (id) => {
       const { accessToken, accounts } = await accountsFor(context, id);
       return context.sandbox
-        ? generateTransactions(accounts)
+        ? [
+            ...generateTransactions(accounts),
+            ...(await injectedTransactions(context.appId, id)),
+          ]
         : getLiveAdapter(id).getTransactions(accessToken, accounts, {
             accountId,
             startDate,

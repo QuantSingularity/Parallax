@@ -222,6 +222,7 @@ All paths are under `/v1`, except `/health`. The full specification is in
 | `GET`    | `/webhooks`                      | Client     | Show the webhook URL         |
 | `DELETE` | `/webhooks`                      | Client     | Remove the webhook           |
 | `GET`    | `/webhooks/deliveries`           | Client     | Delivery log                 |
+| `POST`   | `/sandbox/transactions`          | Client     | Add a sandbox transaction    |
 | `GET`    | `/apps/me`                       | Client     | Current app details          |
 | `GET`    | `/admin/stats`                   | Admin      | Summary figures              |
 | `GET`    | `/admin/apps`                    | Admin      | List apps                    |

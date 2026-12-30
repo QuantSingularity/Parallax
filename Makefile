@@ -12,7 +12,7 @@ env: ## create .env with random keys
 up: env ## build and start the whole stack on http://127.0.0.1:8100
 	docker compose up -d --build --wait
 
-demo: ## 200 made up payments: decide, replay and re-run them
+demo: ## the whole story on made up data
 	docker compose run --rm demo
 
 replay: ## recompute every stored decision and compare
