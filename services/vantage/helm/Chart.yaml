@@ -1,0 +1,9 @@
+apiVersion: v2
+name: vantage
+description: Vantage observability stack for traces, logs, metrics and alerts
+type: application
+version: 0.3.0
+appVersion: "0.1.0"
+keywords: [observability, opentelemetry, jaeger, prometheus, grafana]
+maintainers:
+  - name: Abrar Ahmed

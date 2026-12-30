@@ -1,0 +1,5 @@
+helm/templates/
+helm/files/
+**/.venv/
+**/node_modules/
+**/coverage/

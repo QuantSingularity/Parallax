@@ -1,0 +1,14 @@
+Vantage is installing into namespace {{ .Release.Namespace }}.
+
+Grafana password:
+  kubectl -n {{ .Release.Namespace }} get secret vantage-grafana -o jsonpath='{.data.GF_SECURITY_ADMIN_PASSWORD}' | base64 -d
+
+Elasticsearch and Kibana password (user elastic):
+  kubectl -n {{ .Release.Namespace }} get secret vantage-passwords -o jsonpath='{.data.ELASTIC_PASSWORD}' | base64 -d
+
+Open Grafana:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/grafana 3000:3000
+
+Point applications at:
+  VANTAGE_OTEL_ENDPOINT=http://otel-collector.{{ .Release.Namespace }}:4317
+  VANTAGE_FLUENTD_HOST=fluentd.{{ .Release.Namespace }}
