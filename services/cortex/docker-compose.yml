@@ -1,0 +1,265 @@
+name: cortex
+
+x-database-url: &database-url "postgresql://cortex:${POSTGRES_PASSWORD:?run ./start.sh}@postgres:5432/cortex"
+
+x-service: &service
+  env_file: .env
+  environment:
+    DATABASE_URL: *database-url
+    ARTIFACT_ROOT: /artifacts
+  networks:
+    - cortex-net
+  restart: unless-stopped
+
+x-healthcheck: &healthcheck
+  interval: 10s
+  timeout: 5s
+  retries: 12
+
+networks:
+  cortex-net:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:
+  kafka_data:
+  zookeeper_data:
+  zookeeper_log:
+  prometheus_data:
+  grafana_data:
+  artifacts:
+
+services:
+  # Infrastructure
+
+  postgres:
+    image: postgres:15-alpine
+    container_name: cortex-postgres
+    environment:
+      POSTGRES_USER: cortex
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?run ./start.sh}
+      POSTGRES_DB: cortex
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:5432:5432"
+    networks:
+      - cortex-net
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD-SHELL", "pg_isready -U cortex"]
+
+  redis:
+    image: redis:7-alpine
+    container_name: cortex-redis
+    command: redis-server --appendonly yes
+    volumes:
+      - redis_data:/data
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:6379:6379"
+    networks:
+      - cortex-net
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "redis-cli", "ping"]
+
+  zookeeper:
+    image: confluentinc/cp-zookeeper:7.5.0
+    container_name: cortex-zookeeper
+    environment:
+      ZOOKEEPER_CLIENT_PORT: 2181
+      ZOOKEEPER_TICK_TIME: 2000
+    volumes:
+      # Must persist together with kafka_data, or Kafka rejects the cluster id.
+      - zookeeper_data:/var/lib/zookeeper/data
+      - zookeeper_log:/var/lib/zookeeper/log
+    networks:
+      - cortex-net
+
+  kafka:
+    image: confluentinc/cp-kafka:7.5.0
+    container_name: cortex-kafka
+    depends_on:
+      - zookeeper
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:9092:9092"
+    environment:
+      KAFKA_BROKER_ID: 1
+      KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+      # Lets up to three replicas of a consumer share the feature topic.
+      KAFKA_NUM_PARTITIONS: 3
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    networks:
+      - cortex-net
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "kafka-broker-api-versions",
+          "--bootstrap-server",
+          "localhost:9092",
+        ]
+      interval: 15s
+      timeout: 10s
+      retries: 5
+
+  prometheus:
+    image: prom/prometheus:v2.48.0
+    container_name: cortex-prometheus
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:9090:9090"
+    networks:
+      - cortex-net
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+
+  grafana:
+    image: grafana/grafana:10.2.0
+    container_name: cortex-grafana
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?run ./start.sh}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:3000:3000"
+    depends_on:
+      - prometheus
+    networks:
+      - cortex-net
+
+  # Cortex services
+
+  migrate:
+    <<: *service
+    build:
+      context: .
+      dockerfile: model-registry/Dockerfile
+    command: python -m cortex_common.migrate
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  feature-store:
+    <<: *service
+    build:
+      context: .
+      dockerfile: feature-store/Dockerfile
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${FEATURE_STORE_PORT:-8001}:8001"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8001/ready')"
+
+  model-registry:
+    <<: *service
+    build:
+      context: .
+      dockerfile: model-registry/Dockerfile
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${MODEL_REGISTRY_PORT:-8002}:8002"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    volumes:
+      - artifacts:/artifacts
+    healthcheck:
+      <<: *healthcheck
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8002/ready')"
+
+  serving:
+    <<: *service
+    build:
+      context: .
+      dockerfile: serving/Dockerfile
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${SERVING_PORT:-8003}:8003"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      model-registry:
+        condition: service_healthy
+    volumes:
+      - artifacts:/artifacts:ro
+    healthcheck:
+      <<: *healthcheck
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8003/ready')"
+
+  drift-detection:
+    <<: *service
+    build:
+      context: .
+      dockerfile: drift-detection/Dockerfile
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${DRIFT_DETECTION_PORT:-8004}:8004"
+    depends_on:
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      model-registry:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      <<: *healthcheck
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8004/ready')"
+
+  scheduler:
+    <<: *service
+    build:
+      context: .
+      dockerfile: scheduler/Dockerfile
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${SCHEDULER_PORT:-8005}:8005"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      model-registry:
+        condition: service_healthy
+    volumes:
+      - artifacts:/artifacts
+    healthcheck:
+      <<: *healthcheck
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:8005/ready')"

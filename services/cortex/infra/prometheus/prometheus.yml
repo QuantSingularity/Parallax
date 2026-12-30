@@ -1,0 +1,48 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: "cortex-feature-store"
+    # DNS discovery finds every replica of the service.
+    dns_sd_configs:
+      - names: ["feature-store"]
+        type: A
+        port: 8001
+    metrics_path: /metrics
+
+  - job_name: "cortex-model-registry"
+    # DNS discovery finds every replica of the service.
+    dns_sd_configs:
+      - names: ["model-registry"]
+        type: A
+        port: 8002
+    metrics_path: /metrics
+
+  - job_name: "cortex-serving"
+    # DNS discovery finds every replica of the service.
+    dns_sd_configs:
+      - names: ["serving"]
+        type: A
+        port: 8003
+    metrics_path: /metrics
+
+  - job_name: "cortex-drift-detection"
+    # DNS discovery finds every replica of the service.
+    dns_sd_configs:
+      - names: ["drift-detection"]
+        type: A
+        port: 8004
+    metrics_path: /metrics
+
+  - job_name: "cortex-scheduler"
+    # DNS discovery finds every replica of the service.
+    dns_sd_configs:
+      - names: ["scheduler"]
+        type: A
+        port: 8005
+    metrics_path: /metrics
+
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]
