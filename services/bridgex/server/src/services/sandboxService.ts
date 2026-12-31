@@ -17,10 +17,13 @@ interface Row {
   currency: string;
   merchant_name: string;
   date: string;
+  datetime: string;
 }
 
 const COLUMNS = `id, account_id, institution_id, amount, currency, merchant_name,
-  to_char(date, 'YYYY-MM-DD') AS date`;
+  to_char(date, 'YYYY-MM-DD') AS date,
+  to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+    AS datetime`;
 
 function toTransaction(row: Row): Transaction {
   const amount = Number(row.amount);
@@ -37,6 +40,7 @@ function toTransaction(row: Row): Transaction {
     type: amount < 0 ? "credit" : "debit",
     status: "posted",
     date: row.date,
+    datetime: row.datetime,
     authorizedDate: row.date,
     location: null,
     paymentChannel: "online",

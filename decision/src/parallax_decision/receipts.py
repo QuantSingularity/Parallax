@@ -5,7 +5,7 @@ A receipt shows that Parallax issued these words and that they have not changed
 since. It does not show that the decision was right.
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional, Union
 
 from .crypto import Keys, canonical, digest, verify
 
@@ -31,6 +31,7 @@ def issue(
             k: model.get(k) for k in ("name", "version", "artifact_sha256", "mode")
         },
         "record_hash": record_hash,
+        "key_id": keys.signing_key_id(),
     }
     document = {
         "receipt": receipt,
@@ -42,12 +43,13 @@ def issue(
     return document
 
 
-def check(document: Any, public_key: str) -> List[str]:
+def check(document: Any, public_keys: Union[str, Iterable[str]]) -> List[str]:
     """
     Everything wrong with a receipt. An empty list means it verifies.
 
-    The key has to come from the issuer by another road: the one written inside
-    a receipt proves nothing, because a forger would write their own.
+    The keys have to come from the issuer by another road: the one written inside
+    a receipt proves nothing, because a forger would write their own. After a key
+    rotation give the old keys as well as the new one.
     """
     receipt: Optional[Any] = (
         document.get("receipt") if isinstance(document, dict) else None
@@ -58,7 +60,10 @@ def check(document: Any, public_key: str) -> List[str]:
         signed = digest(canonical(receipt))
     except ValueError:
         return ["the receipt cannot be read"]
-    if not verify(public_key, signed, str(document.get("signature", ""))):
+    if isinstance(public_keys, str):
+        public_keys = [public_keys]
+    signature = str(document.get("signature", ""))
+    if not any(verify(key, signed, signature) for key in public_keys):
         return ["the signature does not match: the receipt was changed or forged"]
     record = document.get("record")
     if record is None:

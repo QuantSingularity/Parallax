@@ -13,12 +13,14 @@ x-healthcheck: &healthcheck
   retries: 30
 
 x-cortex: &cortex
-  environment:
+  environment: &cortex-env
     DATABASE_URL: postgresql://parallax:${POSTGRES_PASSWORD:?run make env}@postgres:5432/parallax_cortex
     REDIS_URL: redis://redis:6379/2
     ARTIFACT_ROOT: /artifacts
     CORTEX_API_KEY: ${CORTEX_ADMIN_KEY:?run make env}
     CORTEX_WRITE_KEY: ${CORTEX_WRITE_KEY:?run make env}
+    # Opens only what a guard such as Parallax needs, not the admin routes.
+    CORTEX_GUARD_KEY: ${CORTEX_GUARD_KEY:?run make env}
     MODEL_REGISTRY_URL: http://model-registry:8002
 
 x-datasync-env: &datasync-env
@@ -75,6 +77,8 @@ services:
       # The sample watch list is made up and never refreshed. With real lists
       # set SANCTIONS_DIR to their folder and SANCTIONS_MAX_AGE_HOURS to 72.
       SANCTIONS_MAX_AGE_HOURS: ${SANCTIONS_MAX_AGE_HOURS:-876000}
+      # Services allowed to erase the personal data in their own AML checks.
+      ERASURE_SERVICES: parallax
       OCR_SERVICE_URL: mock
     volumes:
       - ./services/clarium/rules:/app/rules:ro
@@ -143,6 +147,10 @@ services:
       context: ./services/cortex
       dockerfile: drift-detection/Dockerfile
     image: parallax/cortex-drift:local
+    environment:
+      <<: *cortex-env
+      # This stack has no Kafka: drift is checked on request.
+      CORTEX_STREAMING: "false"
     depends_on:
       cortex-migrate:
         condition: service_completed_successfully
@@ -249,13 +257,21 @@ services:
       BRIDGEX_CLIENT_ID: sandbox_client_id
       BRIDGEX_CLIENT_SECRET: sandbox_client_secret
       CORTEX_DRIFT_URL: http://drift:8004
-      # Cortex needs its admin key to store a drift baseline.
-      CORTEX_DRIFT_KEY: ${CORTEX_ADMIN_KEY:?run make env}
+      CORTEX_DRIFT_KEY: ${CORTEX_GUARD_KEY:?run make env}
+      # Asked to keep the model that stored decisions name.
+      CORTEX_REGISTRY_URL: http://model-registry:8002
+      PARALLAX_RETIRED_PUBLIC_KEYS: ${PARALLAX_RETIRED_PUBLIC_KEYS:-}
+      PARALLAX_SEAL_RETRY_SECONDS: ${PARALLAX_SEAL_RETRY_SECONDS:-60}
+      PARALLAX_RULE_DRIFT: ${PARALLAX_RULE_DRIFT:-0.15}
+      PARALLAX_MODEL_ERROR: ${PARALLAX_MODEL_ERROR:-0.4}
+      PARALLAX_MIN_LABELS: ${PARALLAX_MIN_LABELS:-20}
       PARALLAX_DRIFT_CHECK_SECONDS: ${PARALLAX_DRIFT_CHECK_SECONDS:-300}
     depends_on:
       bridgex:
         condition: service_healthy
       drift:
+        condition: service_healthy
+      model-registry:
         condition: service_healthy
       clarium:
         condition: service_healthy

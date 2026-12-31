@@ -10,6 +10,7 @@ import {
   generateTransactions,
 } from "../src/adapters/sandbox";
 import { listInstitutions, getInstitution } from "../src/adapters/institutions";
+import { instant } from "../src/adapters/truelayer";
 
 // -- Crypto --------------------------------------------------------------------
 
@@ -207,5 +208,22 @@ describe("Sandbox data generator", () => {
     const txns = generateTransactions(accounts);
     const credits = txns.filter((t) => t.type === "credit");
     expect(credits.every((t) => t.amount < 0)).toBe(true);
+  });
+});
+
+describe("the time of a bank payment", () => {
+  test("is kept when the bank gives a time of day", () => {
+    expect(instant("2026-03-04T10:15:00Z")).toBe("2026-03-04T10:15:00Z");
+    expect(instant("2026-03-04T10:15:00")).toBe("2026-03-04T10:15:00Z");
+    expect(instant("2026-03-04T00:00:30+01:00")).toBe(
+      "2026-03-04T00:00:30+01:00",
+    );
+  });
+
+  test("is unknown when the bank only gives a day", () => {
+    expect(instant("2026-03-04")).toBeNull();
+    expect(instant("2026-03-04T00:00:00")).toBeNull();
+    expect(instant("2026-03-04T00:00:00.000Z")).toBeNull();
+    expect(instant("2026-03-04T00:00:00+01:00")).toBeNull();
   });
 });

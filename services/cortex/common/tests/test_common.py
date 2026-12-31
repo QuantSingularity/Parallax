@@ -1,10 +1,12 @@
 import asyncio
 import hashlib
 import json
+from types import SimpleNamespace
 
 import pytest
 from cortex_common import artifacts, kafka, security
 from cortex_common.events import InvalidEvent, as_utc, parse_event
+from fastapi import HTTPException
 
 
 def test_event_round_trip():
@@ -180,3 +182,33 @@ def test_s3_artifacts_of_a_model_can_be_removed(s3_store, tmp_path, monkeypatch)
     artifacts.delete_artifacts([mine])
     assert artifacts.model_artifacts("gone") == []
     assert artifacts.read_artifact(other)[0] == b"abc"
+
+
+def test_the_guard_key_opens_only_the_routes_marked_for_it(monkeypatch):
+    monkeypatch.delenv("CORTEX_AUTH_DISABLED", raising=False)
+    monkeypatch.setenv("CORTEX_API_KEY", "a" * 20)
+    monkeypatch.setenv("CORTEX_GUARD_KEY", "g" * 20)
+    security.check_auth_config()
+
+    @security.guarded
+    def marked():
+        pass
+
+    def unmarked():
+        pass
+
+    def call(endpoint, key):
+        request = SimpleNamespace(scope={"endpoint": endpoint}, method="POST")
+        try:
+            asyncio.run(security.require_api_key(request, key))
+        except HTTPException as refused:
+            return refused.status_code
+        return 200
+
+    assert call(marked, "g" * 20) == 200
+    assert call(unmarked, "g" * 20) == 403
+    assert call(marked, "a" * 20) == 200  # the admin key still can
+    assert call(marked, "x" * 20) == 401
+    monkeypatch.setenv("CORTEX_GUARD_KEY", "a" * 20)
+    with pytest.raises(RuntimeError, match="own key"):
+        security.check_auth_config()

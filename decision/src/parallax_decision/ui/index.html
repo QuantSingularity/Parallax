@@ -62,6 +62,12 @@
           <h2>Timeline</h2>
           <p id="hint">Choose a decision.</p>
           <ol id="timeline"></ol>
+          <div id="verdict" class="bar" hidden>
+            <span>What was it?</span>
+            <button type="button" data-label="fraud">Fraud</button>
+            <button type="button" data-label="legitimate">Legitimate</button>
+            <span id="labelled" role="status"></span>
+          </div>
           <button type="button" id="receipt" hidden>
             Download signed receipt
           </button>

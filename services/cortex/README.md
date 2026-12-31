@@ -209,6 +209,7 @@ Settings come from `.env`. See `.env.example` for the full list.
 | `CORTEX_API_KEY`         | generated   | Admin key, required                                  |
 | `CORTEX_WRITE_KEY`       | generated   | Write key, optional                                  |
 | `CORTEX_READ_KEY`        | generated   | Read key, optional                                   |
+| `CORTEX_GUARD_KEY`       | unset       | Guard key, optional: for a watching service          |
 | `POSTGRES_PASSWORD`      | generated   | Database password                                    |
 | `GRAFANA_ADMIN_PASSWORD` | generated   | Grafana `admin` password                             |
 | `BIND_ADDRESS`           | `127.0.0.1` | Address the published ports bind to                  |
@@ -223,6 +224,7 @@ Settings come from `.env`. See `.env.example` for the full list.
 | ---------------------------- | ---------------------------- | ------------------------------------------ |
 | `REDIS_URL`                  | `redis://redis:6379/0`       | Online store and drift windows             |
 | `ONLINE_TTL_SECONDS`         | `604800`                     | Expiry of an entity's online values        |
+| `CORTEX_STREAMING`           | `true`                       | `false` runs drift detection without Kafka |
 | `FEATURE_MAX_FUTURE_SECONDS` | `300`                        | Events stamped further ahead are rejected  |
 | `DB_POOL_SIZE`               | `10`                         | Database connections per container         |
 | `DB_MAX_OVERFLOW`            | `20`                         | Extra connections allowed under load       |
@@ -279,6 +281,7 @@ There are three roles, and each includes the ones below it.
 | `CORTEX_API_KEY`   | admin | Everything, including uploads, deployments, schedules, references and deletes   |
 | `CORTEX_WRITE_KEY` | write | Read, plus feature pushes, metric logging, drift checks and retraining triggers |
 | `CORTEX_READ_KEY`  | read  | All `GET` routes, online and training data reads, and predictions               |
+| `CORTEX_GUARD_KEY` | guard | Only `POST /reference/`, `POST /drift/check` and `POST /models/{name}/retain`   |
 
 | Topic          | Behaviour                                                                                                                                                                                  |
 | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -456,6 +459,8 @@ server clock is rejected.
 | `GET`    | `/models/`                            | read  | List models           |
 | `GET`    | `/models/{name}`                      | read  | Get a model           |
 | `DELETE` | `/models/{name}`                      | admin | Delete an idle model  |
+| `POST`   | `/models/{name}/retain`               | admin | Protect from deletion |
+| `DELETE` | `/models/{name}/retain`               | admin | Lift the protection   |
 | `PUT`    | `/models/{name}/artifacts/{filename}` | admin | Upload an artifact    |
 | `POST`   | `/models/{name}/versions`             | admin | Create a version      |
 | `GET`    | `/models/{name}/versions`             | read  | List versions         |

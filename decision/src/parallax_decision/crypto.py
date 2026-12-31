@@ -30,13 +30,28 @@ def digest(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def key_id(public_key: str) -> str:
+    """A short name for a public key."""
+    return hashlib.sha256(base64.b64decode(public_key)).hexdigest()[:16]
+
+
+def public_of(signing_key: str) -> str:
+    signer = Ed25519PrivateKey.from_private_bytes(base64.b64decode(signing_key))
+    raw = signer.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    return base64.b64encode(raw).decode()
+
+
 class Keys:
-    def __init__(self, master_key: str, signing_key: str):
+    def __init__(self, master_key: str, signing_key: str, retired: tuple = ()):
         self._master = Fernet(master_key)
         self._reference_key = hashlib.sha256(b"reference:" + master_key.encode())
         self._signer = Ed25519PrivateKey.from_private_bytes(
             base64.b64decode(signing_key)
         )
+        # Only the current key signs. Retired keys still check what they signed.
+        self.current = public_of(signing_key)
+        self.retired = tuple(k for k in retired if k != self.current)
+        self.trusted = {key_id(k): k for k in (self.current, *self.retired)}
 
     def reference(self, value: str) -> str:
         """A stable alias, so that tables hold no raw customer ids or names."""
@@ -66,8 +81,18 @@ class Keys:
         return base64.b64encode(self._signer.sign(record_hash.encode())).decode()
 
     def public_key(self) -> str:
-        raw = self._signer.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
-        return base64.b64encode(raw).decode()
+        return self.current
+
+    def signing_key_id(self) -> str:
+        return key_id(self.current)
+
+    def verify(self, record_hash: str, signature: str, signed_by: str = None) -> bool:
+        """Whether one of our keys signed this. A named key must be that one."""
+        if signed_by:
+            candidates = [k for k in (self.trusted.get(signed_by),) if k]
+        else:
+            candidates = self.trusted.values()
+        return any(verify(k, record_hash, signature) for k in candidates)
 
 
 def verify(public_key: str, record_hash: str, signature: str) -> bool:

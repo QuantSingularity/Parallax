@@ -1,7 +1,6 @@
 """HTTP API of the decision service."""
 
 import asyncio
-import json
 import logging
 import secrets
 from contextlib import asynccontextmanager
@@ -21,19 +20,33 @@ from pydantic import (
 )
 from sqlalchemy import text
 
-from .bank import PREFIX, BadSignature, NotConnected, connect, intake, verify_signature
+from . import background
+from .bank import (
+    PREFIX,
+    BadEvent,
+    BadSignature,
+    NotConnected,
+    connect,
+    enqueue,
+    inbox,
+    retry_failed,
+    verify_signature,
+)
 from .clients import (
     BridgeX,
     Clarium,
     Cortex,
     DataSync,
     Drift,
+    Registry,
     UpstreamError,
     WrongVersion,
 )
 from .config import Settings, load_settings
-from .database import create_tables, open_database
+from .database import open_database
 from .drift import NotReady, check, current_mode, resume, set_baseline
+from .feedback import label, labels, report
+from .migrations import migrate
 from .outcome import LIVE
 from .receipts import issue
 from .replay import replay
@@ -91,6 +104,11 @@ class Selection(_Strict):
     since: Optional[AwareDatetime] = None
     until: Optional[AwareDatetime] = None
     limit: int = Field(MAX_SELECTED, ge=1, le=MAX_SELECTED)
+    after: Optional[int] = Field(None, ge=0)  # continues where a page ended
+
+
+class Verdict(_Strict):
+    label: Literal["fraud", "legitimate"]
 
 
 class WhatIf(Selection):
@@ -101,25 +119,13 @@ class Connect(_Strict):
     institution_id: Identifier = "chase"
 
 
-async def watch(service: Parallax, drift: Drift) -> None:
-    """Check for drift on a timer. A failed check is logged and tried again."""
-    while True:
-        await asyncio.sleep(service.settings.drift_check_seconds)
-        try:
-            await check(service, drift)
-        except NotReady as waiting:
-            logger.debug("%s", waiting)
-        except Exception:
-            logger.exception("Drift check failed")
-
-
 def build(settings: Settings, **transports) -> FastAPI:
     """transports lets tests stand in for the three services."""
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         engine, sessions = open_database(settings.database_url)
-        await create_tables(engine)
+        await migrate(engine)
         app.state.parallax = Parallax(
             settings,
             sessions,
@@ -154,15 +160,26 @@ def build(settings: Settings, **transports) -> FastAPI:
             if settings.drift_url
             else None
         )
-        watcher = (
-            asyncio.create_task(watch(app.state.parallax, app.state.drift))
-            if app.state.drift and settings.drift_check_seconds > 0
+        app.state.registry = (
+            Registry(
+                settings.registry_url,
+                settings.drift_api_key,
+                transports.get("registry"),
+            )
+            if settings.registry_url and settings.drift_api_key
             else None
         )
+        app.state.wake = asyncio.Event()
+        tasks = background.start(
+            app.state.parallax,
+            app.state.bridgex,
+            app.state.drift,
+            app.state.registry,
+            app.state.wake,
+        )
         yield
-        if watcher:
-            watcher.cancel()
-        for client in (app.state.bridgex, app.state.drift):
+        await background.stop(tasks)
+        for client in (app.state.bridgex, app.state.drift, app.state.registry):
             if client:
                 await client.close()
         await app.state.parallax.close()
@@ -175,9 +192,16 @@ def build(settings: Settings, **transports) -> FastAPI:
         return request.app.state.parallax
 
     async def selected(service: Parallax, body: Selection):
-        """The rows asked for, and whether the limit left some of them out."""
-        rows = await service.decisions(body.since, body.until, limit=body.limit + 1)
-        return rows[: body.limit], len(rows) > body.limit
+        """The rows asked for, and where to go on when the limit left some out."""
+        rows = await service.decisions(
+            body.since, body.until, limit=body.limit + 1, after=body.after
+        )
+        page = rows[: body.limit]
+        more = len(rows) > body.limit
+        return page, {
+            "truncated": more,
+            "next_after": page[-1].seq if more else None,
+        }
 
     def require(*accepted: str):
         def check(x_api_key: str = Header("")):
@@ -276,6 +300,7 @@ def build(settings: Settings, **transports) -> FastAPI:
     async def get_decision(decision_id: str, service: Parallax = Depends(parallax)):
         row, record = await record_of(service, decision_id)
         return {
+            "label": (await labels(service.sessions, [decision_id])).get(decision_id),
             "record": record,
             "record_hash": row.record_hash,
             "signature": row.signature,
@@ -294,7 +319,12 @@ def build(settings: Settings, **transports) -> FastAPI:
 
     @app.get("/v1/public-key")
     async def public_key(service: Parallax = Depends(parallax)):
-        return {"algorithm": "Ed25519", "public_key": service.keys.public_key()}
+        return {
+            "algorithm": "Ed25519",
+            "public_key": service.keys.public_key(),
+            "key_id": service.keys.signing_key_id(),
+            "retired": list(service.keys.retired),
+        }
 
     @app.post("/v1/bank/connect", dependencies=[admin])
     async def bank_connect(
@@ -304,7 +334,7 @@ def build(settings: Settings, **transports) -> FastAPI:
     ):
         return await connect(service, feed, body.institution_id)
 
-    @app.post("/v1/bank/webhook")
+    @app.post("/v1/bank/webhook", status_code=202)
     async def bank_webhook(
         request: Request,
         x_bridgex_signature: str = Header(""),
@@ -324,9 +354,41 @@ def build(settings: Settings, **transports) -> FastAPI:
         except BadSignature as error:
             raise HTTPException(401, "Bad signature") from error
         try:
-            return await intake(service, feed, json.loads(raw))
-        except (KeyError, TypeError, ValueError, AttributeError) as error:
-            raise HTTPException(422, "Not a BridgeX event") from error
+            queued = await enqueue(service, bytes(raw))
+        except BadEvent as error:
+            raise HTTPException(422, str(error)) from error
+        if queued:
+            request.app.state.wake.set()
+        return {"queued": queued}
+
+    @app.get("/v1/bank/events", dependencies=[admin])
+    async def bank_events(service: Parallax = Depends(parallax)):
+        return await inbox(service)
+
+    @app.post("/v1/bank/events/retry", dependencies=[admin])
+    async def bank_retry(request: Request, service: Parallax = Depends(parallax)):
+        count = await retry_failed(service)
+        request.app.state.wake.set()
+        return {"retried": count}
+
+    @app.post("/v1/decisions/{decision_id}/feedback", dependencies=[admin])
+    async def give_feedback(
+        decision_id: str, body: Verdict, service: Parallax = Depends(parallax)
+    ):
+        """What an investigator found. The newest label counts."""
+        if not await service.find(decision_id=decision_id):
+            raise HTTPException(404, "No such decision")
+        await label(service.sessions, decision_id, body.label)
+        return {"decision_id": decision_id, "label": body.label}
+
+    @app.get("/v1/feedback", dependencies=[admin])
+    async def feedback_report(service: Parallax = Depends(parallax)):
+        return await report(service)
+
+    @app.post("/v1/audit", dependencies=[admin])
+    async def audit(service: Parallax = Depends(parallax)):
+        """Look for sealed decisions whose rows are gone."""
+        return await service.missing_rows()
 
     @app.get("/v1/drift", dependencies=[admin])
     async def drift_status(service: Parallax = Depends(parallax)):
@@ -366,20 +428,34 @@ def build(settings: Settings, **transports) -> FastAPI:
         return FileResponse(UI / UI_FILES[name], headers=UI_HEADERS)
 
     @app.delete("/v1/customers/{customer_id}/key", dependencies=[admin])
-    async def erase(customer_id: str, service: Parallax = Depends(parallax)):
-        return {"keys_destroyed": await service.erase_customer(customer_id)}
+    async def erase(
+        customer_id: str,
+        clarium: bool = False,
+        service: Parallax = Depends(parallax),
+    ):
+        """
+        Destroy the customer's key. With clarium=true also remove their names and
+        identity from Clarium's copies, so check retention duties first.
+        """
+        result = {}
+        if clarium:
+            # First, so that a failure leaves everything to be tried again.
+            ids = await service.transaction_ids(customer_id)
+            result["clarium_erased"] = await service.clarium.erase(ids)
+        result["keys_destroyed"] = await service.erase_customer(customer_id)
+        return result
 
     @app.post("/v1/replay", dependencies=[admin])
     async def run_replay(body: Selection, service: Parallax = Depends(parallax)):
-        rows, truncated = await selected(service, body)
-        return {**await replay(service, rows), "truncated": truncated}
+        rows, page = await selected(service, body)
+        return {**await replay(service, rows), **page}
 
     @app.post("/v1/whatif", dependencies=[admin])
     async def run_what_if(body: WhatIf, service: Parallax = Depends(parallax)):
-        rows, truncated = await selected(service, body)
+        rows, page = await selected(service, body)
         try:
             result = await what_if(service, rows, body.changes)
-            return {**result, "truncated": truncated}
+            return {**result, **page}
         except BadChange as error:
             raise HTTPException(422, str(error)) from error
 

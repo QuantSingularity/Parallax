@@ -69,6 +69,8 @@ class Settings(BaseSettings):
     data_encryption_keys: str = ""  # Fernet keys, newest first
     admin_api_keys: str = ""  # "name:key,name:key"
     service_api_keys: str = ""
+    # Service keys, by name, that may remove personal data from past checks.
+    erasure_services: str = ""
     cors_origins: str = "http://localhost:3000,http://localhost:5173"
     trusted_proxy_hosts: str = ""  # hosts allowed to set X-Real-IP
 

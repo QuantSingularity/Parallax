@@ -172,6 +172,7 @@ function transaction(
     type: isRefund ? "credit" : "debit",
     status: pending ? "pending" : "posted",
     date,
+    datetime: null, // generated history has days only
     authorizedDate: date,
     location: null,
     paymentChannel: channel,

@@ -38,6 +38,17 @@ class Settings:
     drift_window: int = 200
     drift_psi: float = 0.25
     drift_check_seconds: int = 0  # 0: only when asked
+    # Public keys that signed earlier records, after a key rotation.
+    retired_public_keys: tuple = ()
+    seal_retry_seconds: int = 60  # 0: only when asked
+    # Given with the drift key, the model in use is protected from deletion.
+    registry_url: str = ""
+    inbox_seconds: float = 5.0  # how often failed bank events are looked at
+    # A flag rate this far from the baseline is reported as rule drift.
+    rule_drift: float = 0.15
+    # A model wrong on this share of labelled decisions loses its say.
+    model_error: float = 0.4
+    min_labels: int = 20
 
     def __post_init__(self) -> None:
         for name in ("api_key", "admin_key"):
@@ -51,6 +62,11 @@ class Settings:
         Fernet(self.master_key)  # raises on a malformed key
         if len(base64.b64decode(self.signing_key, validate=True)) != 32:
             raise ValueError("PARALLAX_SIGNING_KEY must be 32 bytes in base64")
+        for retired in self.retired_public_keys:
+            if len(base64.b64decode(retired, validate=True)) != 32:
+                raise ValueError(
+                    "PARALLAX_RETIRED_PUBLIC_KEYS must hold public keys in base64"
+                )
         if self.drift_window < 50:
             raise ValueError("PARALLAX_DRIFT_WINDOW must be at least 50")
         if not 0 <= self.review_score <= self.block_score <= 1:
@@ -90,7 +106,19 @@ def load_settings(env: Optional[Mapping[str, str]] = None) -> Settings:
         or "http://parallax:8100/v1/bank/webhook",
         drift_url=env.get("CORTEX_DRIFT_URL", ""),
         drift_api_key=env.get("CORTEX_DRIFT_KEY", ""),
+        registry_url=env.get("CORTEX_REGISTRY_URL", ""),
         drift_window=int(env.get("PARALLAX_DRIFT_WINDOW") or 200),
         drift_psi=float(env.get("PARALLAX_DRIFT_PSI") or 0.25),
         drift_check_seconds=int(env.get("PARALLAX_DRIFT_CHECK_SECONDS") or 0),
+        retired_public_keys=tuple(
+            key.strip()
+            for key in env.get("PARALLAX_RETIRED_PUBLIC_KEYS", "").split(",")
+            if key.strip()
+        ),
+        seal_retry_seconds=int(
+            env.get("PARALLAX_SEAL_RETRY_SECONDS", "").strip() or 60
+        ),
+        rule_drift=float(env.get("PARALLAX_RULE_DRIFT") or 0.15),
+        model_error=float(env.get("PARALLAX_MODEL_ERROR") or 0.4),
+        min_labels=int(env.get("PARALLAX_MIN_LABELS") or 20),
     )

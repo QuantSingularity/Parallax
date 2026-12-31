@@ -2,7 +2,9 @@
 
 from datetime import datetime, timedelta, timezone
 
+from sqlalchemy import select
 from src.config import settings
+from src.models import AMLCheck, WebhookDelivery
 
 from .conftest import SERVICE_KEY
 
@@ -137,3 +139,78 @@ async def test_a_decision_is_sealed_once(client):
     assert missing.status_code == 404
     verify = await client.get("/audit/verify")
     assert verify.json()["valid"] is True
+
+
+async def test_every_seal_can_be_listed_a_page_at_a_time(client):
+    for n in range(5):
+        body = {"decision_id": f"dec-{n}", "record_hash": str(n) * 64}
+        await client.post("/evidence/seals", json=body, headers=SERVICE)
+    after, listed = 0, []
+    while after is not None:
+        response = await client.get(
+            f"/evidence/seals?after={after}&limit=2", headers=SERVICE
+        )
+        page = response.json()
+        listed += [seal["decision_id"] for seal in page["seals"]]
+        after = page["next"]
+    assert listed == [f"dec-{n}" for n in range(5)]
+
+
+async def facts(client, ids, **changes):
+    response = await client.post(
+        "/evidence/facts",
+        json={"transaction_ids": ids, **changes},
+        headers=SERVICE,
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["facts"]
+
+
+async def test_the_velocity_window_can_be_changed_after_the_fact(client):
+    start = datetime.now(timezone.utc) - timedelta(days=1)
+    for hour in (0, 2, 4):
+        moment = (start + timedelta(hours=hour)).isoformat()
+        await check(client, payment(f"v-{hour}", amount=5, occurred_at=moment))
+    ids = ["v-0", "v-2", "v-4", "unknown"]
+    narrow = await facts(client, ids, velocity_window_minutes=60)
+    wide = await facts(client, ids, velocity_window_minutes=600)
+    assert [narrow[i]["recent_count"] for i in ids[:3]] == [0, 0, 0]
+    # Only what came before each check counts, as it did at the time.
+    assert [wide[i]["recent_count"] for i in ids[:3]] == [0, 1, 2]
+    assert "unknown" not in wide
+
+
+async def test_names_can_be_screened_against_the_list_as_it_is_now(client):
+    await check(client, payment("s-1", counterparty_name="Ivan Listed"))
+    before = await facts(client, ["s-1"], screen_again=True)
+    assert before["s-1"]["pep_match"] is False
+    entry = {"full_name": "Ivan Listed", "country": "RU", "position": "Minister"}
+    added = await client.post("/admin/pep", json=entry)
+    assert added.status_code in (200, 201), added.text
+    after = await facts(client, ["s-1"], screen_again=True)
+    assert after["s-1"]["pep_match"] is True
+
+
+async def test_personal_data_can_be_erased(client, sessions, monkeypatch):
+    body = payment("e-1", counterparty_name="Jane Roe", sender_name="John Doe")
+    first = await check(client, body)
+    ids = {"transaction_ids": ["e-1", "unknown"]}
+    refused = await client.post("/evidence/erase", json=ids, headers=SERVICE)
+    assert refused.status_code == 403  # not named in ERASURE_SERVICES
+
+    monkeypatch.setattr(settings, "erasure_services", "payments")
+    done = await client.post("/evidence/erase", json=ids, headers=SERVICE)
+    assert done.json() == {"erased": 1}
+
+    async with sessions() as db:
+        stored = await db.scalar(
+            select(AMLCheck).where(AMLCheck.transaction_id == "e-1")
+        )
+        sent = list(await db.scalars(select(WebhookDelivery)))
+    assert stored.counterparty_name is None and stored.sender_name is None
+    assert stored.user_id.startswith("erased:")
+    assert all("user_id" not in delivery.payload for delivery in sent)
+    # What was decided stays, and so does a sound audit chain.
+    assert float(stored.risk_score) == first["risk_score"]
+    assert (await client.get("/audit/verify")).json()["valid"] is True
+    assert await facts(client, ["e-1"], screen_again=True) == {}

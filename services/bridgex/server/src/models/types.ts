@@ -54,6 +54,7 @@ export interface Transaction {
   type: "debit" | "credit";
   status: "posted" | "pending";
   date: string; // ISO8601 date
+  datetime: string | null; // ISO8601 instant, when the bank gives one
   authorizedDate: string | null;
   location: TransactionLocation | null;
   paymentChannel: "online" | "in_store" | "other";

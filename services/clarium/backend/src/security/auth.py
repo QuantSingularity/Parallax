@@ -44,6 +44,14 @@ def require_service(api_key: Optional[str] = Depends(_header)) -> Principal:
     raise HTTPException(401, "Missing, invalid or expired API key")
 
 
+def require_eraser(principal: Principal = Depends(require_service)) -> Principal:
+    """Administrators, and the services named in ERASURE_SERVICES."""
+    allowed = {name.strip() for name in settings.erasure_services.split(",")}
+    if principal.role != "admin" and principal.name not in allowed - {""}:
+        raise HTTPException(403, "This API key may not erase personal data")
+    return principal
+
+
 def require_admin(principal: Principal = Depends(require_service)) -> Principal:
     if principal.role != "admin":
         raise HTTPException(403, "Administrator access required")

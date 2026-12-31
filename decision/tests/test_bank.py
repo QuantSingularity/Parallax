@@ -3,11 +3,14 @@
 import hashlib
 import hmac
 import json
-from datetime import datetime, timezone
+import time
+from datetime import datetime, timedelta, timezone
 
 import pytest
-
 from conftest import ADMIN
+from parallax_decision import bank
+from parallax_decision.database import BankEvent, utcnow
+from sqlalchemy import func, select, update
 
 
 def transaction(txn_id, amount, merchant="Corner Market", account="acc-1"):
@@ -26,16 +29,8 @@ def transaction(txn_id, amount, merchant="Corner Market", account="acc-1"):
 def announce(client, world):
     assert client.post("/v1/bank/connect", json={}, headers=ADMIN).status_code == 200
 
-    def send(ids, secret=None, expect=200, event="transactions.new", body=None):
-        if body is None:
-            body = json.dumps(
-                {
-                    "eventType": event,
-                    "data": {"transaction_ids": ids},
-                    "institutionId": "chase",
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                }
-            ).encode()
+    def send(ids, secret=None, expect=202, event="transactions.new", body=None):
+        body = event_body(ids, event) if body is None else body
         key = (secret or world.webhook_secret).encode()
         signature = "sha256=" + hmac.new(key, body, hashlib.sha256).hexdigest()
         response = client.post(
@@ -44,9 +39,58 @@ def announce(client, world):
             headers={"X-BridgeX-Signature": signature},
         )
         assert response.status_code == expect, response.text
+        if expect == 202 and response.json()["queued"]:
+            settle(client)
         return response.json()
 
     return send
+
+
+def events(client):
+    return client.get("/v1/bank/events", headers=ADMIN).json()
+
+
+def settle(client):
+    """Wait until the worker has tried every event once."""
+    query = select(func.count(BankEvent.id)).where(
+        BankEvent.done_at.is_(None), BankEvent.attempts == 0
+    )
+
+    async def untried():
+        async with client.app.state.parallax.sessions() as db:
+            return await db.scalar(query)
+
+    for _ in range(200):
+        if not client.portal.call(untried):
+            return
+        time.sleep(0.02)
+    raise AssertionError("The bank event was not worked through")
+
+
+def event_body(ids, event="transactions.new"):
+    return json.dumps(
+        {
+            "eventType": event,
+            "data": {"transaction_ids": ids},
+            "institutionId": "chase",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }
+    ).encode()
+
+
+def make_due(client):
+    """Skip the wait before the next attempt."""
+
+    async def now():
+        async with client.app.state.parallax.sessions() as db:
+            await db.execute(update(BankEvent).values(due_at=utcnow()))
+            await db.commit()
+
+    client.portal.call(now)
+    for _ in range(200):
+        if not events(client)["waiting"]:
+            return
+        time.sleep(0.02)
 
 
 def listed(client):
@@ -63,8 +107,8 @@ def test_a_transfer_to_an_exchange_is_flagged_with_context(client, world, announ
         transaction("out", 4000, "Coinbase"),
         transaction("tea", 4),
     ]
-    counts = announce(["out", "tea", "in"])
-    assert (counts["assessed"], counts["incoming"]) == (2, 1)
+    assert announce(["out", "tea", "in"])["queued"]
+    assert events(client) == {"waiting": 0, "done": 1, "failed": []}
     assert world.links == ["chase"]
 
     rows = {row["transaction_id"]: row for row in listed(client)}
@@ -90,25 +134,53 @@ def test_a_bank_payment_is_never_blocked(client, world, announce):
 
 def test_a_delivery_can_be_repeated(client, world, announce):
     world.transactions = [transaction("a", 10), transaction("b", 20)]
-    assert announce(["a", "b"])["assessed"] == 2
-    again = announce(["a", "b", "gone"])
-    assert (again["assessed"], again["known"], again["missing"]) == (0, 2, 1)
+    body = event_body(["a", "b"])
+    assert announce([], body=body)["queued"]
+    assert not announce([], body=body)["queued"]  # the same delivery again
+    assert announce(["b", "a"])["queued"]  # the same news in another event
     assert len(listed(client)) == 2
 
 
-def test_a_failure_is_reported_so_that_bridgex_retries(client, world, announce):
+def test_a_failed_event_is_kept_and_tried_again(client, world, announce):
     world.transactions = [transaction("a", 10)]
     world.down.add("clarium")
-    announce(["a"], expect=503)
+    assert announce(["a"])["queued"]  # accepted even so
+    assert events(client)["waiting"] == 1 and listed(client) == []
     world.down.clear()
-    assert announce(["a"])["assessed"] == 1
+    make_due(client)
+    assert events(client)["done"] == 1
+    assert [row["transaction_id"] for row in listed(client)] == ["bank:a"]
+
+
+def test_an_event_is_given_up_on_and_can_be_retried(
+    client, world, announce, monkeypatch
+):
+    monkeypatch.setattr(bank, "MAX_ATTEMPTS", 1)
+    announce(["gone"])  # BridgeX does not list it
+    [failed] = events(client)["failed"]
+    assert "0 of the 1" in failed["error"]
+    world.transactions = [transaction("gone", 10)]
+    retried = client.post("/v1/bank/events/retry", headers=ADMIN).json()
+    assert retried == {"retried": 1}
+    settle(client)
+    assert events(client) == {"waiting": 0, "done": 1, "failed": []}
+
+
+def test_the_time_the_bank_gave_is_used(client, world, announce):
+    moment = (datetime.now(timezone.utc) - timedelta(hours=30)).replace(microsecond=0)
+    timed = {**transaction("t", 10), "datetime": moment.isoformat()}
+    world.transactions = [timed]
+    announce(["t"])
+    [row] = listed(client)
+    assert record(client, row["decision_id"])["decided_at"] == moment.isoformat()
 
 
 def test_only_a_signed_event_is_read(client, announce, pay):
     announce(["a"], secret="someone else", expect=401)
     announce([], body=b"not json", expect=422)
     announce([], body=b"[1]", expect=422)
-    assert announce([], event="balance.update")["assessed"] == 0
+    announce([], body=b'{"eventType": "transactions.new"}', expect=422)
+    assert not announce([], event="balance.update")["queued"]
     announce([], body=b"x" * 70_000, expect=413)
 
 
