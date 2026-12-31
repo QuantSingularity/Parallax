@@ -379,6 +379,13 @@ For services that decide with Clarium and must be able to show why.
 | `POST` | `/evidence/seals`               | service | Put a decision record hash into the audit chain |
 | `GET`  | `/evidence/seals/{decision_id}` | service | Read a sealed hash                              |
 | `POST` | `/evidence/seals/lookup`        | service | Read many sealed hashes                         |
+| `GET`  | `/evidence/seals`               | service | List every sealed decision, a page at a time    |
+| `POST` | `/evidence/facts`               | service | Velocity and screening again, no writes         |
+| `POST` | `/evidence/erase`               | eraser  | Remove names and identity from past checks      |
+
+`eraser` is an administrator, or a service key named in `ERASURE_SERVICES`.
+Erasing keeps amounts, verdicts and the audit chain, which hold no names. Check
+your record retention duties before using it.
 
 Every `/aml/check` response carries an `evaluation`: the rules, facts, rates and
 thresholds the verdict came from. A check may send `occurred_at`, the time of the

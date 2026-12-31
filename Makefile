@@ -1,7 +1,7 @@
 SHELL := /bin/bash
 PYTHON ?= python3
 
-.PHONY: help env up demo replay seed logs down reset test config
+.PHONY: help env up demo replay seed rotate-key logs down reset test config
 
 help:
 	@grep -E "^[a-z]+:.*##" Makefile | sed -E "s/:.*## /\t/"
@@ -20,6 +20,9 @@ replay: ## recompute every stored decision and compare
 
 seed: ## refresh the made up market data
 	docker compose run --rm seed-market
+
+rotate-key: ## replace the signing key, keeping old records verifiable
+	@bash scripts/rotate_signing_key.sh
 
 logs: ## follow the logs
 	docker compose logs -f

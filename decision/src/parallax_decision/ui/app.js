@@ -22,6 +22,16 @@ async function api(path, body) {
   return data;
 }
 
+// The API answers a few thousand decisions at a time: follow it to the end.
+async function pages(path, body, each) {
+  let after = null;
+  do {
+    const page = await api(path, after === null ? body : { ...body, after });
+    each(page);
+    after = page.next_after;
+  } while (after !== null);
+}
+
 function element(tag, text, className) {
   const node = document.createElement(tag);
   if (text !== undefined) node.textContent = text;
@@ -121,6 +131,18 @@ async function showTimeline(id, line) {
   );
   $("hint").hidden = true;
   $("receipt").hidden = false;
+  $("verdict").hidden = false;
+  showLabel(reply.label);
+}
+
+function showLabel(label) {
+  $("labelled").textContent = label ? `Marked ${label}` : "Not marked yet";
+}
+
+async function giveLabel(label) {
+  const id = open;
+  await api(`/v1/decisions/${encodeURIComponent(id)}/feedback`, { label });
+  if (id === open) showLabel(label);
 }
 
 async function downloadReceipt() {
@@ -139,21 +161,32 @@ async function downloadReceipt() {
 
 async function replay() {
   $("replayed").textContent = "Replaying...";
-  const result = await api("/v1/replay", {});
-  $("replayed").textContent =
-    `${result.matched} of ${result.checked} match` +
-    (result.truncated ? " (not all were checked)" : "");
+  let matched = 0;
+  let checked = 0;
+  await pages("/v1/replay", {}, (page) => {
+    matched += page.matched;
+    checked += page.checked;
+    $("replayed").textContent = `${matched} of ${checked} match`;
+  });
+  const { missing } = await api("/v1/audit", {});
+  if (missing.length) {
+    $("replayed").textContent +=
+      `, and ${missing.length} sealed decisions are missing`;
+  }
 }
 
 async function whatIf() {
   const changes = JSON.parse($("changes").value);
   $("summary").textContent = "Working...";
-  const result = await api("/v1/whatif", { changes });
-  $("summary").textContent =
-    `${result.changed.length} of ${result.evaluated} would change` +
-    (result.truncated ? " (not all were looked at)" : "");
+  const changed = [];
+  let evaluated = 0;
+  await pages("/v1/whatif", { changes }, (page) => {
+    changed.push(...page.changed);
+    evaluated += page.evaluated;
+  });
+  $("summary").textContent = `${changed.length} of ${evaluated} would change`;
   $("changed").replaceChildren(
-    ...result.changed.slice(0, 500).map((item) => {
+    ...changed.slice(0, 500).map((item) => {
       const line = element("tr");
       line.append(
         element("td", item.transaction_id),
@@ -186,6 +219,11 @@ $("whatif").addEventListener("submit", (event) => {
 });
 $("replay").addEventListener("click", () => run(replay));
 $("receipt").addEventListener("click", () => run(downloadReceipt));
+for (const button of $("verdict").querySelectorAll("button")) {
+  button.addEventListener("click", () =>
+    run(() => giveLabel(button.dataset.label)),
+  );
+}
 $("resume").addEventListener("click", () =>
   run(async () => {
     await api("/v1/drift/resume", {});

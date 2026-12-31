@@ -1,6 +1,6 @@
 from cortex_common.db import get_db
 from cortex_common.models import DriftReport
-from cortex_common.security import Role, requires
+from cortex_common.security import Role, guarded, requires
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -13,6 +13,7 @@ router = APIRouter()
 
 @router.post("/check", response_model=list[DriftReportResponse], status_code=201)
 @requires(Role.WRITE)
+@guarded
 async def check_drift(
     body: DriftCheckRequest,
     background: BackgroundTasks,

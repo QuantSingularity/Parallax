@@ -3,8 +3,8 @@ What if: run past decisions under changed rules, thresholds or another model.
 
 Read only. It calls no route that creates a case, webhook, audit event or
 prediction log, and it writes nothing. What the rules were told about a payment
-is taken from its record, so changes to how facts are gathered (the velocity
-window, the watch lists) cannot be simulated here.
+is taken from its record. When the change is to how facts are gathered (the
+velocity window, the watch lists), Clarium gathers them again, as of the payment.
 """
 
 import copy
@@ -14,6 +14,7 @@ from typing import Annotated, Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from .database import Decision
+from .feedback import FRAUD, labels
 from .outcome import LIVE, decide
 from .patterns import find
 from .replay import load, model_scores
@@ -87,6 +88,9 @@ class Changes(_Strict):
     model_mode: Optional[Literal["live", "shadow"]] = None
     # false shows what the decisions owe to market data.
     use_market: Optional[bool] = None
+    # Facts gathered again: a different velocity window, today's watch lists.
+    velocity_window_minutes: Optional[Annotated[int, Field(ge=1, le=43_200)]] = None
+    screen_again: Optional[bool] = None
     model_version: Optional[
         Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]{1,64}$")]
     ] = None
@@ -133,9 +137,27 @@ async def what_if(
             f"they used {', '.join(sorted(codes))}"
         )
 
-    verdicts = await parallax.clarium.evaluate(
-        [altered(r["rules"]["evaluation"], changes) for _, r in records]
-    )
+    gather = {
+        key: changes[key]
+        for key in ("velocity_window_minutes", "screen_again")
+        if changes.get(key)
+    }
+    regathered: Dict[str, Dict[str, Any]] = {}
+    if gather and records:
+        regathered = await parallax.clarium.facts(
+            [r["payment"]["transaction_id"] for _, r in records], gather
+        )
+    cases = []
+    for _, record in records:
+        case = altered(record["rules"]["evaluation"], changes)
+        # Erased or unknown checks have nothing to gather again.
+        again = regathered.get(record["payment"]["transaction_id"], {})
+        case["facts"] = {**case["facts"], **again}
+        window = gather.get("velocity_window_minutes")
+        if window and "recent_count" in again:
+            case["policy"] = {**case["policy"], "velocity_window_minutes": window}
+        cases.append(case)
+    verdicts = await parallax.clarium.evaluate(cases)
     version: Optional[str] = changes.get("model_version")
     use_market = changes.get("use_market") is not False
     features = {
@@ -159,7 +181,8 @@ async def what_if(
         if failures:
             raise BadChange(f"Cannot score: {failures[0]}")
 
-    changed, moves = [], Counter()
+    known = await labels(parallax.sessions, [row.decision_id for row, _ in records])
+    changed, moves, labelled = [], Counter(), Counter()
     for (row, record), verdict in zip(records, verdicts):
         thresholds = {**record["thresholds"], **(changes.get("thresholds") or {})}
         score = rescored.get(row.decision_id, {"score": row.score})["score"]
@@ -181,6 +204,13 @@ async def what_if(
         )
         if outcome == row.outcome:
             continue
+        # What the change would do to cases whose truth is known.
+        if (row.outcome == "approve") != (outcome == "approve"):
+            truth = known.get(row.decision_id)
+            if truth:
+                now = "stopped" if row.outcome == "approve" else "approved"
+                kind = "fraud" if truth == FRAUD else "legitimate"
+                labelled[f"{kind} now {now}"] += 1
         moves[f"{row.outcome} -> {outcome}"] += 1
         changed.append(
             {
@@ -198,5 +228,6 @@ async def what_if(
         "erased": erased,
         "unreadable": sorted(damaged),
         "moves": dict(sorted(moves.items())),
+        "labelled": dict(sorted(labelled.items())),
         "changed": changed,
     }

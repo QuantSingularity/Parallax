@@ -248,6 +248,80 @@ def evaluate(rulesets: Dict[str, Dict], facts: Facts, policy: Policy) -> Verdict
     )
 
 
+# Stored evaluations name their engine. When the scoring logic changes, keep the
+# old function here under its old number so that old decisions still replay.
+ENGINES = {ENGINE_VERSION: evaluate}
+
+
+def _event_time():
+    return func.coalesce(AMLCheck.occurred_at, AMLCheck.checked_at)
+
+
+async def _recent_count(
+    db: AsyncSession,
+    user_id: str,
+    when: datetime,
+    window_minutes: int,
+    before_id: Optional[int] = None,
+) -> int:
+    query = select(func.count(AMLCheck.id)).where(
+        AMLCheck.user_id == user_id,
+        _event_time() >= when - timedelta(minutes=window_minutes),
+        _event_time() <= when,
+    )
+    if before_id is not None:
+        query = query.where(AMLCheck.id < before_id)
+    return await db.scalar(query)
+
+
+async def _with_kyc_names(
+    db: AsyncSession, user_id: Optional[str], names: List[Optional[str]]
+) -> List[Optional[str]]:
+    """The names on a payment, plus those the customer verified."""
+    if not user_id:
+        return names
+    customer = (
+        await db.execute(
+            select(KYCSubmission.full_name, KYCSubmission.ocr_raw).where(
+                KYCSubmission.user_id == user_id
+            )
+        )
+    ).one_or_none()
+    if not customer:
+        return names
+    documents = (customer.ocr_raw or {}).get("document_names", [])
+    return [*names, customer.full_name, *documents]
+
+
+async def gather_again(
+    db: AsyncSession,
+    check: AMLCheck,
+    *,
+    velocity_window_minutes: Optional[int],
+    screen_again: bool,
+) -> Dict:
+    """
+    What a past check would be told today about its velocity window or the watch
+    lists. Read only, and the history counted is only what came before it.
+    """
+    facts: Dict = {}
+    if velocity_window_minutes and check.user_id:
+        facts["recent_count"] = await _recent_count(
+            db,
+            check.user_id,
+            check.occurred_at or check.checked_at,
+            velocity_window_minutes,
+            before_id=check.id,
+        )
+    if screen_again:
+        own = [check.sender_name, check.counterparty_name]
+        names = await _with_kyc_names(db, check.user_id, own)
+        facts["pep_match"] = bool(await screen_names(db, names))
+        screening = await screen_counterparties(own)
+        facts["manual_hold"] = bool(screening and screening["status"] != "clear")
+    return facts
+
+
 async def run_aml_check(
     db: AsyncSession,
     *,
@@ -264,41 +338,24 @@ async def run_aml_check(
     occurred_at: Optional[datetime] = None,
 ) -> AMLResult:
     when = occurred_at or datetime.now(timezone.utc)
-    event_time = func.coalesce(AMLCheck.occurred_at, AMLCheck.checked_at)
     recent_count: Optional[int] = None
     history: Tuple[float, ...] = ()
     if user_id:
-        velocity_start = when - timedelta(minutes=settings.aml_velocity_window_minutes)
-        recent_count = await db.scalar(
-            select(func.count(AMLCheck.id)).where(
-                AMLCheck.user_id == user_id,
-                event_time >= velocity_start,
-                event_time <= when,
-            )
+        recent_count = await _recent_count(
+            db, user_id, when, settings.aml_velocity_window_minutes
         )
         rows = await db.execute(
             select(AMLCheck.amount_usd).where(
                 AMLCheck.user_id == user_id,
-                event_time >= when - AGGREGATION_WINDOW,
-                event_time <= when,
+                _event_time() >= when - AGGREGATION_WINDOW,
+                _event_time() <= when,
                 AMLCheck.amount_usd.is_not(None),
             )
         )
         history = tuple(float(value) for value in rows.scalars())
 
     # PEP screening by name: verified KYC name plus any names on the request
-    names = [sender_name, counterparty_name]
-    if user_id:
-        customer = (
-            await db.execute(
-                select(KYCSubmission.full_name, KYCSubmission.ocr_raw).where(
-                    KYCSubmission.user_id == user_id
-                )
-            )
-        ).one_or_none()
-        if customer:
-            names.append(customer.full_name)
-            names.extend((customer.ocr_raw or {}).get("document_names", []))
+    names = await _with_kyc_names(db, user_id, [sender_name, counterparty_name])
     pep_screened = any(n and n.strip() for n in names)
     matches = await screen_names(db, names) if pep_screened else []
 

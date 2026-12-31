@@ -50,6 +50,7 @@ class Decision(Base):
     record = Column(Text, nullable=False)  # encrypted canonical JSON
     record_hash = Column(String(64), nullable=False)
     signature = Column(Text, nullable=False)
+    signing_key_id = Column(String(16))
     sealed_at = Column(DateTime(timezone=True))
 
 
@@ -87,13 +88,35 @@ class DriftBaseline(Base):
     last_seq = Column(Integer, nullable=False)  # checks look only past this
     samples = Column(Integer, nullable=False)
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    flagged_share = Column(Float)  # how often the rules flagged, at the time
+
+
+class BankEvent(Base):
+    """A webhook from BridgeX, waiting to be worked through or done."""
+
+    __tablename__ = "bank_events"
+
+    id = Column(Integer, primary_key=True)
+    digest = Column(String(64), nullable=False, unique=True)
+    body = Column(Text, nullable=False)  # ids only, no amounts or names
+    received_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
+    attempts = Column(Integer, nullable=False, default=0)
+    due_at = Column(DateTime(timezone=True), index=True)  # None once given up
+    error = Column(Text)
+    done_at = Column(DateTime(timezone=True))
+
+
+class Feedback(Base):
+    """What an investigator found out. Never updated: the newest one counts."""
+
+    __tablename__ = "feedback"
+
+    id = Column(Integer, primary_key=True)
+    decision_id = Column(String(64), nullable=False, index=True)
+    label = Column(String(16), nullable=False)  # fraud or legitimate
+    created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
 
 
 def open_database(url: str):
     engine = create_async_engine(url)
     return engine, async_sessionmaker(engine, expire_on_commit=False)
-
-
-async def create_tables(engine) -> None:
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)

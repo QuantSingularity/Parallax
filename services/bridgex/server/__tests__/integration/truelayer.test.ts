@@ -193,7 +193,11 @@ test("exchanges the code and normalizes accounts and money", async () => {
     transactions.map((t: { id: string }) => [t.id, t]),
   );
   // Money out is positive for both an account and a card.
-  expect(byId["t-stable"]).toMatchObject({ amount: 3.5, type: "debit" });
+  expect(byId["t-stable"]).toMatchObject({
+    amount: 3.5,
+    type: "debit",
+    datetime: `${today}T10:00:00Z`,
+  });
   expect(byId.c1).toMatchObject({ amount: 20, type: "debit" });
 });
 

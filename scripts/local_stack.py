@@ -94,7 +94,7 @@ def start(stack: Stack, args, server: str, redis: str) -> dict:
     base = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
     key = {
         name: secrets.token_hex(24)
-        for name in ("clarium", "clarium_admin", "cortex", "cortex_write")
+        for name in ("clarium", "clarium_admin", "cortex", "cortex_write", "guard")
     }
     key.update({name: secrets.token_hex(24) for name in ("datasync", "api", "admin")})
 
@@ -118,6 +118,7 @@ def start(stack: Stack, args, server: str, redis: str) -> dict:
         "METRICS_TOKEN": secrets.token_hex(32),
         "ADMIN_API_KEYS": f"local:{key['clarium_admin']}",
         "SERVICE_API_KEYS": f"parallax:{key['clarium']}",
+        "ERASURE_SERVICES": "parallax",
         "AML_REQUIRE_KYC": "false",
         "AML_CHECK_RATE_LIMIT": "100000",
         "SANCTIONS_SCREENING_ENABLED": "true",
@@ -141,6 +142,7 @@ def start(stack: Stack, args, server: str, redis: str) -> dict:
         "REDIS_URL": f"{redis}/12",
         "CORTEX_API_KEY": key["cortex"],
         "CORTEX_WRITE_KEY": key["cortex_write"],
+        "CORTEX_GUARD_KEY": key["guard"],
         "CORTEX_AUTH_DISABLED": "false",
         "ARTIFACT_ROOT": str(stack.work / "artifacts"),
         "KAFKA_BOOTSTRAP_SERVERS": "127.0.0.1:1",
@@ -204,7 +206,7 @@ def start(stack: Stack, args, server: str, redis: str) -> dict:
         args.cortex_python,
         "src.main:app",
         SERVICES / "cortex/drift-detection",
-        cortex_env,
+        {**cortex_env, "CORTEX_STREAMING": "false"},
     )
 
     bank_home = SERVICES / "bridgex/server"
@@ -255,7 +257,8 @@ def start(stack: Stack, args, server: str, redis: str) -> dict:
         **feed,
         "BRIDGEX_CALLBACK_URL": f"http://127.0.0.1:{parallax_port}/v1/bank/webhook",
         "CORTEX_DRIFT_URL": drift,
-        "CORTEX_DRIFT_KEY": key["cortex"],
+        "CORTEX_DRIFT_KEY": key["guard"],
+        "CORTEX_REGISTRY_URL": registry,
     }
     command = [args.parallax_python, "-m", "uvicorn", "--factory"]
     command += ["parallax_decision.api:create_app", "--port", str(parallax_port)]

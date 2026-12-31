@@ -20,6 +20,7 @@ sys.path[:0] = [str(ROOT / "common"), str(ROOT / "sdk" / "src")]
 
 API_KEY = "integration-test-key-0123456789"  # gitleaks:allow (test fixture)
 WRITE_KEY = "integration-write-key-0123456789"  # gitleaks:allow (test fixture)
+GUARD_KEY = "integration-guard-key-0123456789"  # gitleaks:allow (test fixture)
 READ_KEY = "integration-read-key-0123456789"  # gitleaks:allow (test fixture)
 BUCKET = "cortex-artifacts"
 SERVICES = [
@@ -135,6 +136,7 @@ def stack(tmp_path_factory):
         "REDIS_URL": redis_url,
         "CORTEX_API_KEY": API_KEY,
         "CORTEX_WRITE_KEY": WRITE_KEY,
+        "CORTEX_GUARD_KEY": GUARD_KEY,
         "CORTEX_READ_KEY": READ_KEY,
         **s3_env,
         "SCHEDULER_POLL_SECONDS": "0.5",

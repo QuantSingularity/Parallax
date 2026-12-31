@@ -60,3 +60,8 @@ def find(
             }
         )
     return hits
+
+
+# Replay uses the version a record was made with. When the logic changes, keep the
+# old function here under its old number and add the new one.
+FINDERS = {PATTERNS_VERSION: find}

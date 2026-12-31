@@ -21,6 +21,9 @@ _redis: redis.Redis | None = None
 
 async def startup() -> None:
     global _consumer, _redis
+    # Off when there is no Kafka: only the statistics are then on offer.
+    if os.getenv("CORTEX_STREAMING", "true").lower() == "false":
+        return
     _redis = redis.from_url(
         os.getenv("REDIS_URL", "redis://redis:6379/0"), decode_responses=True
     )

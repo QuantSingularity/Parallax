@@ -78,6 +78,11 @@ components:
         type: { type: string, enum: [debit, credit] }
         status: { type: string, enum: [posted, pending] }
         date: { type: string, format: date }
+        datetime:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the payment was made. Null when the bank only gives a day.
         paymentChannel: { type: string, enum: [online, in_store, other] }
 
     Error:

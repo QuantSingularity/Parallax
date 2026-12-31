@@ -248,6 +248,15 @@ def main() -> None:
         if result["mismatches"] or result["truncated"]:
             sys.exit(f"Replay failed: {result['mismatches'][:3]}")
         print(f"All {result['checked']} decisions of this run still replay")
+        audit = ask(client, "POST", "/v1/audit", admin)
+        if audit["missing"] or audit["sealed"] < len(replies):
+            sys.exit(f"Sealed decisions are missing: {audit}")
+        print(f"None of the {audit['sealed']} sealed decisions is missing")
+        verdict = {"label": "legitimate"}
+        path = f"/v1/decisions/{row['decision_id']}/feedback"
+        ask(client, "POST", path, admin, json=verdict)
+        if ask(client, "GET", "/v1/feedback", admin)["labelled"] < 1:
+            sys.exit("The label was not counted")
         ask(client, "POST", "/v1/drift/resume", admin)
 
 

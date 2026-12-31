@@ -94,6 +94,38 @@ class Clarium(_Client):
             found.update(reply["seals"])
         return found
 
+    async def all_seals(self, page: int = 500):
+        """Every seal in the audit chain, oldest first, a page at a time."""
+        after = 0
+        while after is not None:
+            reply = await self.request(
+                "GET", "/evidence/seals", params={"after": after, "limit": page}
+            )
+            _require(self.name, reply, "seals")
+            if reply["seals"]:
+                yield reply["seals"]
+            after = reply["next"]
+
+    async def facts(
+        self, transaction_ids: List[str], settings: Dict[str, Any]
+    ) -> Dict[str, Dict[str, Any]]:
+        """Gather what past checks were told again, under other settings."""
+        found: Dict[str, Dict[str, Any]] = {}
+        for start in range(0, len(transaction_ids), 500):
+            ids = transaction_ids[start : start + 500]
+            body = {**settings, "transaction_ids": ids}
+            reply = await self.request("POST", "/evidence/facts", json=body)
+            found.update(_require(self.name, reply, "facts")["facts"])
+        return found
+
+    async def erase(self, transaction_ids: List[str]) -> int:
+        erased = 0
+        for start in range(0, len(transaction_ids), 500):
+            body = {"transaction_ids": transaction_ids[start : start + 500]}
+            reply = await self.request("POST", "/evidence/erase", json=body)
+            erased += _require(self.name, reply, "erased")["erased"]
+        return erased
+
 
 class Cortex(_Client):
     name = "cortex"
@@ -137,6 +169,15 @@ class DataSync(_Client):
         except UpstreamError:
             return None
         return {"symbol": symbol, "closes": [float(b["close"]) for b in reply["bars"]]}
+
+
+class Registry(_Client):
+    """Cortex's model registry, only to stop a model in use from being deleted."""
+
+    name = "cortex-registry"
+
+    async def retain(self, model: str) -> None:
+        await self.request("POST", f"/models/{quote(model)}/retain")
 
 
 class Drift(_Client):

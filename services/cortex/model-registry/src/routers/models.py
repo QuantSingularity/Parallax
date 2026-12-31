@@ -12,6 +12,7 @@ from cortex_common.models import (
     RetrainingJob,
     ScheduledTrigger,
 )
+from cortex_common.security import guarded
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,6 +22,8 @@ from ..metrics import refresh_production_gauge
 from ..schemas import RegisteredModelCreate, RegisteredModelResponse
 
 router = APIRouter()
+
+RETAINED = "retained"  # a tag set by callers that need every version kept
 
 
 @router.post("/", response_model=RegisteredModelResponse, status_code=201)
@@ -46,6 +49,25 @@ async def get_model(model_name: str, db: AsyncSession = Depends(get_db)):
     return await repository.get_model(db, model_name)
 
 
+@router.post("/{model_name}/retain", status_code=204)
+@guarded
+async def retain_model(model_name: str, db: AsyncSession = Depends(get_db)):
+    """
+    Keep a model and its files: something stored elsewhere names its versions.
+    """
+    model = await repository.get_model(db, model_name, lock=True)
+    model.tags = {**(model.tags or {}), RETAINED: True}
+    await db.commit()
+
+
+@router.delete("/{model_name}/retain", status_code=204)
+async def release_model(model_name: str, db: AsyncSession = Depends(get_db)):
+    """Allow a retained model to be deleted again."""
+    model = await repository.get_model(db, model_name, lock=True)
+    model.tags = {k: v for k, v in (model.tags or {}).items() if k != RETAINED}
+    await db.commit()
+
+
 @router.delete("/{model_name}", status_code=204)
 async def delete_model(model_name: str, db: AsyncSession = Depends(get_db)):
     """Delete the model and everything that a new one of that name would inherit.
@@ -56,6 +78,12 @@ async def delete_model(model_name: str, db: AsyncSession = Depends(get_db)):
     await advisory_lock(db, f"deploy:{model_name}")
     await advisory_lock(db, f"job:{model_name}")
     model = await repository.get_model(db, model_name, lock=True)
+    if (model.tags or {}).get(RETAINED):
+        raise HTTPException(
+            409,
+            f"'{model_name}' is retained: release it first, and only when "
+            "nothing needs its versions any more",
+        )
     deployed = await db.scalar(
         select(ModelDeployment.id).where(
             ModelDeployment.model_name == model_name, ModelDeployment.is_active

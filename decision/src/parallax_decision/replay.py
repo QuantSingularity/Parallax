@@ -13,7 +13,7 @@ from .clients import UpstreamError
 from .database import Decision
 from .features import FEATURE_VERSION, build_features
 from .outcome import LIVE, decide
-from .patterns import PATTERNS_VERSION, find
+from .patterns import FINDERS
 from .service import Damaged, Erased, Parallax
 
 SCORE_TOLERANCE = 1e-9
@@ -140,13 +140,14 @@ def _compare(
             problems.append(f"model: score was {model['score']}, now {again['score']}")
 
     patterns = record["patterns"]
-    if patterns["version"] != PATTERNS_VERSION:
+    finder = FINDERS.get(patterns["version"])
+    if finder is None:
         problems.append(
             f"patterns were found by version {patterns['version']}, "
-            f"this code is version {PATTERNS_VERSION}"
+            "which this code no longer has"
         )
     else:
-        again_hits = find(
+        again_hits = finder(
             model["features"],
             record["rules"]["evaluation"]["facts"],
             patterns["context"],

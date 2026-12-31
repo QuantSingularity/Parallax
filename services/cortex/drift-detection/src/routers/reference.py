@@ -2,6 +2,7 @@ import random
 
 from cortex_common.db import get_db
 from cortex_common.models import ReferenceDistribution, utcnow
+from cortex_common.security import guarded
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
@@ -15,6 +16,7 @@ MAX_STORED_SAMPLES = 10_000
 
 
 @router.post("/", response_model=ReferenceResponse, status_code=201)
+@guarded
 async def upload_reference(
     body: ReferenceUploadRequest, db: AsyncSession = Depends(get_db)
 ):

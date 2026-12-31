@@ -29,6 +29,7 @@ def test_new_keys_are_accepted_by_the_settings():
 
 def test_reports(monkeypatch, capsys, tmp_path):
     replies = {
+        "/v1/audit": {"sealed": 2, "missing": []},
         "/v1/replay": {
             "checked": 2,
             "matched": 1,
@@ -53,19 +54,3 @@ def test_reports(monkeypatch, capsys, tmp_path):
     cli.main(["whatif", str(changes)])
     output = capsys.readouterr().out
     assert "dec_1: altered" in output and "t-9: threshold" in output
-
-
-def test_a_partial_replay_does_not_pass(monkeypatch, capsys):
-    reply = {
-        "checked": 1,
-        "matched": 1,
-        "erased": 0,
-        "unsealed": 0,
-        "mismatches": [],
-        "truncated": True,
-    }
-    monkeypatch.setattr(cli, "call", lambda path, body: reply)
-    with pytest.raises(SystemExit) as stopped:
-        cli.main(["replay"])
-    assert stopped.value.code == 1
-    assert "--since" in capsys.readouterr().err

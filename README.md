@@ -20,8 +20,11 @@ rule to see which answers would have been different.
 - [Bank feed](#bank-feed)
 - [Receipts](#receipts)
 - [Dashboard](#dashboard)
+- [Investigator labels](#investigator-labels)
 - [Drift guard](#drift-guard)
 - [Settings](#settings)
+- [Upgrades and keys](#upgrades-and-keys)
+- [Forgetting a customer](#forgetting-a-customer)
 - [Behaviour when something fails](#behaviour-when-something-fails)
 - [Tests](#tests)
 - [Repository layout](#repository-layout)
@@ -40,6 +43,8 @@ rule to see which answers would have been different.
 | Can a customer be forgotten?                | Destroying their key makes their records unreadable            |
 | Can someone else check a decision?          | A signed receipt verifies with the public key alone            |
 | What if the model stops fitting the data?   | It loses its say and rules decide until a person restores it   |
+| Was an alarm right?                         | Investigators label decisions, and each signal is scored       |
+| Was a record removed?                       | Sealed decisions whose rows are gone are listed                |
 
 ## Architecture
 
@@ -130,8 +135,7 @@ Only Parallax publishes a port, on `127.0.0.1:8100`, so nothing clashes with
 other services on your machine. The dashboard is at
 `http://127.0.0.1:8100/ui`.
 
-If you started an earlier version of this stack, run `make reset` once: the bank
-feed database is only created on an empty volume.
+To upgrade, run `make up` again: see [upgrades and keys](#upgrades-and-keys).
 
 Ask for a decision:
 
@@ -168,29 +172,38 @@ service and a built BridgeX server. The command is at the top of the script.
 Send the key in the `X-API-Key` header. The caller key can only ask for
 decisions; everything that reads records needs the admin key.
 
-| Method and path                  | Key    | Purpose                                       |
-| -------------------------------- | ------ | --------------------------------------------- |
-| `POST /v1/decisions`             | Caller | Decide a payment                              |
-| `GET /v1/decisions`              | Admin  | List decisions, by outcome, customer or time  |
-| `GET /v1/decisions/{id}`         | Admin  | One full record, with its signature           |
-| `GET /v1/decisions/{id}/receipt` | Admin  | A signed receipt, optionally with the record  |
-| `GET /v1/public-key`             | None   | The key that checks receipts                  |
-| `POST /v1/replay`                | Admin  | Compute stored decisions again                |
-| `POST /v1/whatif`                | Admin  | Run stored decisions with changes             |
-| `POST /v1/bank/connect`          | Admin  | Link a bank institution and register for news |
-| `POST /v1/bank/webhook`          | Signed | BridgeX announces new transactions            |
-| `GET /v1/drift`                  | Admin  | Whether the model is live or in shadow        |
-| `POST /v1/drift/baseline`        | Admin  | Take recent decisions as normal               |
-| `POST /v1/drift/check`           | Admin  | Compare decisions since then with the normal  |
-| `POST /v1/drift/resume`          | Admin  | Give the model its say back                   |
-| `POST /v1/seals/retry`           | Admin  | Seal records that could not be sealed         |
-| `DELETE /v1/customers/{id}/key`  | Admin  | Destroy a customer's key                      |
-| `GET /ui`                        | None   | The dashboard page, which holds no data       |
-| `GET /health`                    | None   | Liveness                                      |
+| Method and path                    | Key    | Purpose                                       |
+| ---------------------------------- | ------ | --------------------------------------------- |
+| `POST /v1/decisions`               | Caller | Decide a payment                              |
+| `GET /v1/decisions`                | Admin  | List decisions, by outcome, customer or time  |
+| `GET /v1/decisions/{id}`           | Admin  | One full record, with its signature           |
+| `GET /v1/decisions/{id}/receipt`   | Admin  | A signed receipt, optionally with the record  |
+| `GET /v1/public-key`               | None   | The keys that check receipts                  |
+| `POST /v1/replay`                  | Admin  | Compute stored decisions again                |
+| `POST /v1/whatif`                  | Admin  | Run stored decisions with changes             |
+| `POST /v1/audit`                   | Admin  | Find sealed decisions whose rows are gone     |
+| `POST /v1/decisions/{id}/feedback` | Admin  | Label a decision `fraud` or `legitimate`      |
+| `GET /v1/feedback`                 | Admin  | How often each signal was right               |
+| `POST /v1/bank/connect`            | Admin  | Link a bank institution and register for news |
+| `POST /v1/bank/webhook`            | Signed | BridgeX announces new transactions            |
+| `GET /v1/bank/events`              | Admin  | Bank events waiting, done and given up on     |
+| `POST /v1/bank/events/retry`       | Admin  | Try the given up events again                 |
+| `GET /v1/drift`                    | Admin  | Whether the model is live or in shadow        |
+| `POST /v1/drift/baseline`          | Admin  | Take recent decisions as normal               |
+| `POST /v1/drift/check`             | Admin  | Compare decisions since then with the normal  |
+| `POST /v1/drift/resume`            | Admin  | Give the model its say back                   |
+| `POST /v1/seals/retry`             | Admin  | Seal records that could not be sealed         |
+| `DELETE /v1/customers/{id}/key`    | Admin  | Forget a customer                             |
+| `GET /ui`                          | None   | The dashboard page, which holds no data       |
+| `GET /health`                      | None   | Liveness                                      |
 
 Sending the same payment again returns the first decision. Reusing a
 `transaction_id` for different data is refused with `409`. Ids starting with
 `bank:` are reserved for the bank feed.
+
+Replay and what if handle up to 5000 decisions a request. A reply that left
+some out says `truncated` and gives `next_after` to send as `after` in the next
+request. The `parallax` command and the dashboard do this by themselves.
 
 ## Replay
 
@@ -211,7 +224,15 @@ computes the decision again.
 make replay
 ```
 
-The command fails when anything differs, so it can run as a scheduled check.
+The command also checks the audit chain for sealed decisions whose rows are no
+longer in the database. It fails when anything differs or is missing, so it can
+run as a scheduled check. With `--since` or `--until` it replays only that
+selection and skips the search for missing rows.
+
+Old records stay replayable after the code moves on, because each names its rule
+engine and pattern version. Keep old versions in Clarium's `ENGINES` and in
+`FINDERS` when adding new ones. Parallax also asks Cortex to retain the model, so
+that it cannot be deleted through the API while records name its versions.
 
 ## What if
 
@@ -226,17 +247,22 @@ webhook is sent and no prediction is logged.
 }
 ```
 
-| Change          | Settings                                                                             |
-| --------------- | ------------------------------------------------------------------------------------ |
-| `rules`         | `transaction_limits`, `aml_rules`, `geographic_restrictions`, by country code or `*` |
-| `policy`        | `amount_threshold_usd`, `high_risk_score`, `velocity_max_transactions`               |
-| `thresholds`    | `review_score`, `block_score`                                                        |
-| `model_version` | Any version registered in Cortex                                                     |
-| `patterns`      | `minimum_usd`, `volatile_market`, `pass_through_share`, `repeat_count`               |
-| `model_mode`    | `live` or `shadow`: with or without the model's say                                  |
-| `use_market`    | `false` to run without market data                                                   |
+| Change                    | Settings                                                                             |
+| ------------------------- | ------------------------------------------------------------------------------------ |
+| `rules`                   | `transaction_limits`, `aml_rules`, `geographic_restrictions`, by country code or `*` |
+| `policy`                  | `amount_threshold_usd`, `high_risk_score`, `velocity_max_transactions`               |
+| `thresholds`              | `review_score`, `block_score`                                                        |
+| `model_version`           | Any version registered in Cortex                                                     |
+| `patterns`                | `minimum_usd`, `volatile_market`, `pass_through_share`, `repeat_count`               |
+| `model_mode`              | `live` or `shadow`: with or without the model's say                                  |
+| `use_market`              | `false` to run without market data                                                   |
+| `velocity_window_minutes` | Count each customer's recent payments again over this window                         |
+| `screen_again`            | `true` to screen the names against the watch lists as they are now                   |
 
-A misspelt setting is an error, so a typo cannot look like "nothing changes".
+A misspelt setting is an error, so a typo cannot look like "nothing changes". The
+last two ask Clarium to work out facts again, which writes nothing either. When
+decisions carry labels, the reply also counts them, for example how many
+payments found legitimate would now be approved.
 
 ```bash
 docker compose exec -T parallax parallax whatif - < changes.json
@@ -266,7 +292,12 @@ with BridgeX and links the institution. Each new outgoing transaction is then
 decided like any payment, with the source `bank`.
 
 - The webhook body must carry a valid BridgeX signature.
+- The event is stored and answered with `202` at once, then worked through in the
+  background. A failure is retried with growing pauses, ten times at most. After
+  that it is listed by `GET /v1/bank/events` until someone asks for a retry.
 - A repeated event changes nothing, so BridgeX can retry safely.
+- The time of payment is the bank's own when it gives one. Otherwise a payment
+  dated today counts as made when it was announced, and an older one at midnight.
 - The customer is `bank:<account id>` and the transaction `bank:<id>`.
 - Money coming in is not decided. It is used as context for what leaves.
 
@@ -295,53 +326,79 @@ Open `/ui` and enter the admin key. It lists decisions, shows each one as a
 timeline from arrival to seal, replays, runs what if and downloads receipts. The
 key stays in the page's memory and is not stored.
 
+## Investigator labels
+
+After looking at a decision, label it in the dashboard or with
+`POST /v1/decisions/{id}/feedback` and `{"label": "fraud"}` or
+`{"label": "legitimate"}`. The newest label counts, and the record itself is never
+changed.
+
+`GET /v1/feedback` shows, for the rules, the model and each pattern, how many of
+its alarms were fraud, and how much fraud was approved. What if uses the same
+labels to say whether a change would free legitimate payments or let fraud
+through.
+
 ## Drift guard
 
 1. `POST /v1/drift/baseline` takes the latest scored decisions (200 by default,
    50 at least) as normal.
-2. `POST /v1/drift/check` compares the decisions made since with that baseline.
-   The stack also checks every five minutes.
-3. When the population stability index of the amount, country risk, exchange
-   share or payment rate reaches 0.25, the model goes into shadow mode. Rules and
-   patterns keep deciding.
-4. A person looks, then calls `POST /v1/drift/resume`. It never returns to live
-   by itself, and later checks only compare decisions made after the resume.
+2. `POST /v1/drift/check` compares what came since. The stack also checks every
+   five minutes.
+3. A person looks, then calls `POST /v1/drift/resume`. The model never returns to
+   live by itself, and later checks only count decisions made after the resume.
 
-No baseline is set for you: set one once real traffic looks normal.
+| Watched | What is compared                                                                           | When it trips                   |
+| ------- | ------------------------------------------------------------------------------------------ | ------------------------------- |
+| Inputs  | Amount, country risk, exchange share and payment rate, by their population stability index | 0.25: model goes to shadow      |
+| Answers | The model's calls against investigator labels, on at least 20 of them                      | 40% wrong: model goes to shadow |
+| Rules   | The share of payments the rules flag, against the baseline                                 | 15 points apart: reported only  |
+
+In shadow mode, rules and patterns keep deciding. Rules cannot be switched off,
+so a change in them is only a warning.
+
+No baseline is set for you: set one once real traffic looks normal. Labelled
+decisions are mostly the flagged ones, where many alarms are often false, so set
+`PARALLAX_MODEL_ERROR` to suit your own false alarm rate.
 
 ## Settings
 
 `make env` writes `.env` with random values and never changes a value that is
 already set.
 
-| Setting                   | Default               | Purpose                       |
-| ------------------------- | --------------------- | ----------------------------- |
-| `PARALLAX_API_KEY`        | Generated             | Ask for decisions             |
-| `PARALLAX_ADMIN_KEY`      | Generated             | Read, replay, simulate, erase |
-| `PARALLAX_MASTER_KEY`     | Generated             | Protects every customer key   |
-| `PARALLAX_SIGNING_KEY`    | Generated             | Signs records (Ed25519)       |
-| `PARALLAX_PORT`           | `8100`                | Port on your machine          |
-| `BRIDGEX_ENCRYPTION_KEY`  | Generated             | Protects BridgeX's secrets    |
-| `SANCTIONS_DIR`           | Clarium's sample list | Folder with real watch lists  |
-| `SANCTIONS_MAX_AGE_HOURS` | `876000`              | Set to `72` with real lists   |
+| Setting                   | Default               | Purpose                               |
+| ------------------------- | --------------------- | ------------------------------------- |
+| `PARALLAX_API_KEY`        | Generated             | Ask for decisions                     |
+| `PARALLAX_ADMIN_KEY`      | Generated             | Read, replay, simulate, erase         |
+| `PARALLAX_MASTER_KEY`     | Generated             | Protects every customer key           |
+| `PARALLAX_SIGNING_KEY`    | Generated             | Signs records (Ed25519)               |
+| `CORTEX_GUARD_KEY`        | Generated             | Drift checks and model retention only |
+| `PARALLAX_PORT`           | `8100`                | Port on your machine                  |
+| `BRIDGEX_ENCRYPTION_KEY`  | Generated             | Protects BridgeX's secrets            |
+| `SANCTIONS_DIR`           | Clarium's sample list | Folder with real watch lists          |
+| `SANCTIONS_MAX_AGE_HOURS` | `876000`              | Set to `72` with real lists           |
 
-| Service setting                | Default                                | Purpose                                     |
-| ------------------------------ | -------------------------------------- | ------------------------------------------- |
-| `PARALLAX_REVIEW_SCORE`        | `0.60`                                 | Score that sends a payment to review        |
-| `PARALLAX_BLOCK_SCORE`         | `0.95`                                 | Score that blocks a payment                 |
-| `PARALLAX_MODEL_NAME`          | `parallax-risk`                        | Model in Cortex                             |
-| `PARALLAX_MARKET_SYMBOL`       | `BTC/USD`                              | Market looked up in DataSync                |
-| `BRIDGEX_URL`                  | Empty: bank feed off                   | Where BridgeX is                            |
-| `BRIDGEX_CLIENT_ID`, `_SECRET` | Empty                                  | BridgeX app credentials                     |
-| `BRIDGEX_CALLBACK_URL`         | `http://parallax:8100/v1/bank/webhook` | Where BridgeX sends events                  |
-| `CORTEX_DRIFT_URL`             | Empty: drift guard off                 | Cortex's drift service                      |
-| `CORTEX_DRIFT_KEY`             | Empty                                  | Cortex admin key, needed to store baselines |
-| `PARALLAX_DRIFT_WINDOW`        | `200`                                  | Decisions in a baseline or a check          |
-| `PARALLAX_DRIFT_PSI`           | `0.25`                                 | Index at which a feature counts as drifted  |
-| `PARALLAX_DRIFT_CHECK_SECONDS` | `0` (compose: `300`)                   | Timer for checks, `0` for only when asked   |
+| Service setting                | Default                                | Purpose                                    |
+| ------------------------------ | -------------------------------------- | ------------------------------------------ |
+| `PARALLAX_REVIEW_SCORE`        | `0.60`                                 | Score that sends a payment to review       |
+| `PARALLAX_BLOCK_SCORE`         | `0.95`                                 | Score that blocks a payment                |
+| `PARALLAX_MODEL_NAME`          | `parallax-risk`                        | Model in Cortex                            |
+| `PARALLAX_MARKET_SYMBOL`       | `BTC/USD`                              | Market looked up in DataSync               |
+| `PARALLAX_SEAL_RETRY_SECONDS`  | `60`                                   | Timer for unsealed records, `0` for off    |
+| `PARALLAX_RETIRED_PUBLIC_KEYS` | Empty                                  | Earlier signing keys, public halves        |
+| `BRIDGEX_URL`                  | Empty: bank feed off                   | Where BridgeX is                           |
+| `BRIDGEX_CLIENT_ID`, `_SECRET` | Empty                                  | BridgeX app credentials                    |
+| `BRIDGEX_CALLBACK_URL`         | `http://parallax:8100/v1/bank/webhook` | Where BridgeX sends events                 |
+| `CORTEX_DRIFT_URL`             | Empty: drift guard off                 | Cortex's drift service                     |
+| `CORTEX_DRIFT_KEY`             | Empty                                  | Cortex guard key                           |
+| `CORTEX_REGISTRY_URL`          | Empty: no retention                    | Cortex's model registry                    |
+| `PARALLAX_DRIFT_WINDOW`        | `200`                                  | Decisions in a baseline or a check         |
+| `PARALLAX_DRIFT_PSI`           | `0.25`                                 | Index at which a feature counts as drifted |
+| `PARALLAX_DRIFT_CHECK_SECONDS` | `0` (compose: `300`)                   | Timer for checks, `0` for only when asked  |
+| `PARALLAX_RULE_DRIFT`          | `0.15`                                 | Change in the flagged share to report      |
+| `PARALLAX_MODEL_ERROR`         | `0.4`                                  | Share of wrong calls that trips the guard  |
+| `PARALLAX_MIN_LABELS`          | `20`                                   | Labels needed before answers count         |
 
-Keep `.env` safe. Without `PARALLAX_MASTER_KEY` no record can be read again, and
-a new `PARALLAX_SIGNING_KEY` makes old signatures fail.
+Keep `.env` safe. Without `PARALLAX_MASTER_KEY` no record can be read again.
 
 Tracing starts when `VANTAGE_SERVICE_NAME` is set and
 [`vantage_py`](services/vantage/middleware/python) is installed.
@@ -351,6 +408,36 @@ that payments can be tried for customers that were never onboarded. It uses the
 public sandbox app from BridgeX's seed data and allows webhooks over http inside
 its own network. Review all of this before any real use.
 
+## Upgrades and keys
+
+Pull the new code and run `make up`. It adds any missing secret to `.env`, and
+Parallax upgrades its own database when it starts, keeping the records. A stack
+made before the bank feed existed also needs `make reset` once, which deletes its
+data.
+
+| Task                    | How                                                              |
+| ----------------------- | ---------------------------------------------------------------- |
+| Replace the signing key | `make rotate-key`, then back up `.env`                           |
+| Check an old receipt    | `parallax verify`, with one `--public-key` for each key to trust |
+| Check the audit chain   | `make replay`                                                    |
+
+Rotation keeps the old public key, so earlier records and receipts still verify.
+It does not revoke the old key: whoever had stolen it could still sign with it.
+If that happened, remove it from `PARALLAX_RETIRED_PUBLIC_KEYS`. Records it
+signed then fail the signature check and can only be compared with their seals.
+
+## Forgetting a customer
+
+| Request                                      | What becomes unreadable or removed                        |
+| -------------------------------------------- | --------------------------------------------------------- |
+| `DELETE /v1/customers/{id}/key`              | The customer's Parallax records                           |
+| `DELETE /v1/customers/{id}/key?clarium=true` | Also the names and identity in Clarium's copies of checks |
+
+Neither can be undone. Anti money laundering law usually requires records to be
+kept for years, so check your retention duties first. Amounts, verdicts and the
+audit chain stay, without names. Backups and any KYC submission made to Clarium
+directly are not touched.
+
 ## Behaviour when something fails
 
 | Failure                               | What happens                                                         |
@@ -358,8 +445,9 @@ its own network. Review all of this before any real use.
 | Clarium cannot check                  | `503`, and nothing is decided or stored                              |
 | Cortex cannot score                   | The payment goes to `review`, never to `approve`                     |
 | DataSync has no prices                | The decision is made and the record says there were none             |
-| The seal cannot be written            | The decision stands, is listed as unsealed and is retried on request |
-| BridgeX webhook fails                 | BridgeX retries, and transactions already recorded are skipped       |
+| The seal cannot be written            | The decision stands, is listed as unsealed and is sealed again later |
+| A bank event cannot be worked through | It is retried in the background, then listed for a person            |
+| BridgeX webhook is not delivered      | BridgeX retries, and transactions already recorded are skipped       |
 | A drift check fails                   | The mode stays as it was, and the next check tries again             |
 | Clarium or Cortex is an older version | It is named: `503` for Clarium, `review` for Cortex                  |
 
@@ -394,25 +482,18 @@ infra/        database setup for the compose stack
 
 ## Limitations
 
-- Replay checks every record it is given. It does not notice that a whole row
-  was deleted from the database.
-- Erasing a customer makes the Parallax record unreadable. Clarium keeps its own
-  copy of the check, under its own retention rules.
-- What if cannot change how facts are gathered, such as the velocity window or
-  the watch lists, because it uses the facts that were recorded.
-- Replay needs the model version it names to stay in the registry, and records
-  made by another version of the rule engine or the patterns are refused.
-- The bank feed has only run against BridgeX's sandbox. Banks give a date and no
-  time, and a transaction is flagged after the money has moved.
-- Patterns and their limits are starting points, not tuned on real cases.
-- The drift guard watches the model's inputs, not whether its answers are right,
-  and not the rules.
-- Parallax holds Cortex's admin key to store drift baselines. Run without
-  `CORTEX_DRIFT_URL` if that is not acceptable.
-- The stack runs without Kafka, so Cortex's drift service logs a warning about it
-  every few seconds. Parallax only uses its statistics, which do not need it.
-- One request handles at most 5000 decisions. It says when it left some out, and
-  `make replay` then fails. Narrow the selection with `--since` and `--until`.
+These need real data or a real bank, or follow from the design.
+
+| Limitation                          | What it means                                                               |
+| ----------------------------------- | --------------------------------------------------------------------------- |
+| No evidence of detection            | Patterns, limits and the demo model are not tuned or measured on real cases |
+| No real bank yet                    | The bank feed has only run against BridgeX's sandbox                        |
+| Bank payments are seen late         | A transaction is flagged after the money has moved                          |
+| Some banks give only a date         | Order and timing within that day are then unknown                           |
+| Labels are one sided                | They come mostly from flagged cases, and say little about what was missed   |
+| Missing rows need a seal            | A record deleted before it was ever sealed leaves no trace                  |
+| A stolen signing key is not revoked | See [upgrades and keys](#upgrades-and-keys)                                 |
+| Replay needs old code and models    | Removing an engine version or Cortex's model files breaks it                |
 
 ## Roadmap
 
@@ -425,6 +506,7 @@ infra/        database setup for the compose stack
 | 4     | BridgeX bank feed and market crime patterns    | Done  |
 | 5     | Signed receipts, a verify tool and a dashboard | Done  |
 | 6     | A guard against model drift                    | Done  |
+| 7     | Upgrades, key rotation, retries and labels     | Done  |
 
 ## License
 

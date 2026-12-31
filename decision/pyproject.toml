@@ -9,6 +9,7 @@ description = "Money decisions that can be replayed exactly and re-run under new
 requires-python = ">=3.11"
 dependencies = [
     "aiosqlite==0.22.1",
+    "alembic==1.20.1",
     "asyncpg==0.32.0",
     "cryptography==51.0.1",
     "fastapi==0.168.4",

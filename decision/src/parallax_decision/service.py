@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 
 from .clients import Clarium, Cortex, DataSync, UpstreamError
 from .config import Settings
-from .crypto import Keys, canonical, digest, verify
+from .crypto import Keys, canonical, digest
 from .database import CustomerKey, Decision, utcnow
 from .drift import current_mode
 from .features import FEATURE_VERSION, build_features
@@ -52,7 +52,9 @@ class Parallax:
         self.clarium = clarium
         self.cortex = cortex
         self.datasync = datasync
-        self.keys = Keys(settings.master_key, settings.signing_key)
+        self.keys = Keys(
+            settings.master_key, settings.signing_key, settings.retired_public_keys
+        )
 
     async def close(self) -> None:
         for client in (self.clarium, self.cortex, self.datasync):
@@ -72,7 +74,7 @@ class Parallax:
             raise Damaged("the record cannot be decrypted") from error
         if digest(data) != row.record_hash:
             raise Damaged("the record does not match its hash")
-        if not verify(self.keys.public_key(), row.record_hash, row.signature):
+        if not self.keys.verify(row.record_hash, row.signature, row.signing_key_id):
             raise Damaged("the signature does not match")
         return json.loads(data)
 
@@ -88,9 +90,12 @@ class Parallax:
         limit: int = 1000,
         customer_id: Optional[str] = None,
         newest_first: bool = False,
+        after: Optional[int] = None,
     ) -> List[Decision]:
         order = Decision.seq.desc() if newest_first else Decision.seq
         query = select(Decision).order_by(order).limit(limit)
+        if after is not None:
+            query = query.where(Decision.seq > after)
         if customer_id:
             ref = self.keys.reference(customer_id)
             query = query.where(Decision.customer_ref == ref)
@@ -102,6 +107,29 @@ class Parallax:
             query = query.where(Decision.outcome == outcome)
         async with self.sessions() as db:
             return list(await db.scalars(query))
+
+    async def transaction_ids(self, customer_id: str) -> List[str]:
+        query = select(Decision.transaction_id).where(
+            Decision.customer_ref == self.keys.reference(customer_id)
+        )
+        async with self.sessions() as db:
+            return list(await db.scalars(query))
+
+    async def missing_rows(self) -> Dict[str, Any]:
+        """
+        Decisions that were sealed in the audit chain and are no longer here.
+
+        Replay can only check the rows it finds, so this asks the other way round.
+        """
+        sealed, missing = 0, []
+        async for page in self.clarium.all_seals():
+            ids = [seal["decision_id"] for seal in page]
+            query = select(Decision.decision_id).where(Decision.decision_id.in_(ids))
+            async with self.sessions() as db:
+                present = set(await db.scalars(query))
+            sealed += len(ids)
+            missing += [i for i in ids if i not in present]
+        return {"sealed": sealed, "missing": missing}
 
     async def erase_customer(self, customer_id: str) -> int:
         """Destroy the customer's keys. Their records become unreadable."""
@@ -239,6 +267,7 @@ class Parallax:
             record=self.keys.encrypt(wrapped, data),
             record_hash=record_hash,
             signature=self.keys.sign(record_hash),
+            signing_key_id=self.keys.signing_key_id(),
         )
         async with self.sessions() as db:
             db.add(row)
@@ -284,10 +313,14 @@ class Parallax:
     async def seal(self, row: Decision) -> bool:
         """Put the hash in Clarium's audit chain. A failure is retried later."""
         try:
-            await self.clarium.seal(row.decision_id, row.record_hash)
+            await self._seal(row)
         except UpstreamError as error:
             logger.error("Could not seal %s: %s", row.decision_id, error)
             return False
+        return True
+
+    async def _seal(self, row: Decision) -> None:
+        await self.clarium.seal(row.decision_id, row.record_hash)
         async with self.sessions() as db:
             await db.execute(
                 update(Decision)
@@ -295,13 +328,27 @@ class Parallax:
                 .values(sealed_at=utcnow())
             )
             await db.commit()
-        return True
 
     async def seal_pending(self, limit: int = 1000) -> int:
-        query = select(Decision).where(Decision.sealed_at.is_(None)).limit(limit)
+        query = (
+            select(Decision)
+            .where(Decision.sealed_at.is_(None))
+            .order_by(Decision.seq)
+            .limit(limit)
+        )
         async with self.sessions() as db:
             rows = list(await db.scalars(query))
-        return sum([await self.seal(row) for row in rows])
+        sealed = 0
+        for row in rows:
+            try:
+                await self._seal(row)
+                sealed += 1
+            except UpstreamError as error:
+                logger.error("Could not seal %s: %s", row.decision_id, error)
+                # Out of reach or overloaded: the rest would fail the same way.
+                if error.status is None or error.status == 429 or error.status >= 500:
+                    break
+        return sealed
 
 
 def _reply(row: Decision, reasons: List[str]) -> Dict[str, Any]:

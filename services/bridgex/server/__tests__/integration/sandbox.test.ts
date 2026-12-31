@@ -72,6 +72,10 @@ test("is listed, and announced by the next sync", async () => {
     .expect(200);
   const ids = listed.body.transactions.map((t: { id: string }) => t.id);
   expect(ids).toContain(id);
+  // A payment added by hand carries the moment it was added.
+  const { datetime, date } = added.body.transaction;
+  expect(datetime).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+  expect(datetime.slice(0, 10)).toBe(date);
 
   await syncLinkedInstitutions();
   const [event] = await query<{ payload: { data: { transaction_ids: [] } } }>(

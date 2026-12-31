@@ -74,6 +74,15 @@ interface RawTransaction {
 
 const day = (value: Date) => value.toISOString().slice(0, 10);
 
+/** The instant of a payment, or null when the bank only records the day. */
+export function instant(timestamp: string): string | null {
+  const [, time = ""] = timestamp.split("T");
+  // Banks without a time of day send midnight.
+  if (!time || /^00:00(:00(\.0+)?)?(Z|[+-]\d\d:?\d\d)?$/.test(time))
+    return null;
+  return /(Z|[+-]\d\d:?\d\d)$/.test(time) ? timestamp : `${timestamp}Z`;
+}
+
 /** Cards are the only accounts this adapter reports as credit. */
 const resource = (account: Account) =>
   account.type === "credit" ? "cards" : "accounts";
@@ -264,6 +273,7 @@ export function createTrueLayerAdapter(
               type: amount > 0 ? "debit" : "credit",
               status: "posted",
               date,
+              datetime: instant(raw.timestamp),
               authorizedDate: date,
               location: null,
               paymentChannel: "other",

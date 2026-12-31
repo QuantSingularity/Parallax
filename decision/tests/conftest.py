@@ -35,6 +35,9 @@ class World:
         self.transactions = []
         self.references = {}
         self.links = []
+        self.erased = []
+        self.retained = []
+        self.regathered = {}  # what Clarium would find when asked again
         self.webhook_secret = "w" * 64
 
     def verdict(self, evaluation):
@@ -87,6 +90,27 @@ class World:
         if path == "/evidence/evaluate":
             verdicts = [self.verdict(case) for case in body["cases"]]
             return httpx.Response(200, json={"verdicts": verdicts})
+        if path == "/evidence/seals" and request.method == "GET":
+            params = request.url.params
+            after, limit = int(params["after"]), int(params["limit"])
+            every = [
+                {"id": n, "decision_id": i, "record_hash": h}
+                for n, (i, h) in enumerate(self.seals.items(), 1)
+            ]
+            page = every[after : after + min(limit, 2)]  # small pages on purpose
+            last = after + len(page)
+            nxt = last if last < len(every) else None
+            return httpx.Response(200, json={"seals": page, "next": nxt})
+        if path == "/evidence/facts":
+            facts = {
+                i: self.regathered[i]
+                for i in body["transaction_ids"]
+                if i in self.regathered
+            }
+            return httpx.Response(200, json={"facts": facts})
+        if path == "/evidence/erase":
+            self.erased += body["transaction_ids"]
+            return httpx.Response(200, json={"erased": len(body["transaction_ids"])})
         if path == "/evidence/seals":
             self.seals.setdefault(body["decision_id"], body["record_hash"])
             return httpx.Response(201, json=body)
@@ -137,6 +161,10 @@ class World:
         report = {"test_type": "psi", "statistic": statistic}
         return httpx.Response(201, json=[{"test_type": "ks", "statistic": 1}, report])
 
+    def registry(self, request):
+        self.retained.append(request.url.path.split("/")[2])
+        return httpx.Response(200, json={})
+
     def datasync(self, request):
         bars = [{"close": 100 + i % 3} for i in range(24)]
         return httpx.Response(200, json={"bars": bars})
@@ -180,12 +208,15 @@ def settings(tmp_path):
         drift_url="http://drift",
         drift_api_key="k",
         drift_window=50,
+        registry_url="http://registry",
+        seal_retry_seconds=0,
+        inbox_seconds=0.05,
     )
 
 
 @pytest.fixture
 def client(world, settings):
-    services = ("clarium", "cortex", "datasync", "bridgex", "drift")
+    services = ("clarium", "cortex", "datasync", "bridgex", "drift", "registry")
     transports = {s: world.transport(s) for s in services}
     with TestClient(build(settings, **transports)) as client:
         yield client

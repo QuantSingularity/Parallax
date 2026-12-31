@@ -8,7 +8,7 @@ import httpx
 import pytest
 from cortex_sdk import CortexConflictError, CortexError, CortexNotFoundError
 
-from conftest import READ_KEY, WRITE_KEY
+from conftest import API_KEY, GUARD_KEY, READ_KEY, WRITE_KEY
 
 
 def wait_for(condition, timeout=60):
@@ -249,3 +249,18 @@ def test_kafka_feeds_feature_store_and_drift_detection(client, stack):
     wait_for(lambda: client.features.get("stream", ["u99"])[0]["features"])
     reports = wait_for(lambda: client.drift.list_reports("streaming"))
     assert any(report["drift_detected"] for report in reports)
+
+
+def test_a_retained_model_cannot_be_deleted(client, stack):
+    client.registry.create_model("kept")
+    url = f"{stack.url('model-registry')}/models/kept"
+    guard, admin = {"X-API-Key": GUARD_KEY}, {"X-API-Key": API_KEY}
+    assert httpx.post(f"{url}/retain", headers=guard).status_code == 204
+    assert httpx.post(f"{url}/retain", headers=guard).status_code == 204  # repeatable
+    refused = httpx.delete(url, headers=admin)
+    assert refused.status_code == 409 and "retained" in refused.json()["detail"]
+    # The guard key protects, and cannot undo that or delete.
+    assert httpx.delete(f"{url}/retain", headers=guard).status_code == 403
+    assert httpx.delete(url, headers=guard).status_code == 403
+    assert httpx.delete(f"{url}/retain", headers=admin).status_code == 204
+    assert httpx.delete(url, headers=admin).status_code == 204
